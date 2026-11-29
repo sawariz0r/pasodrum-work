@@ -131,7 +131,7 @@ export function startAsk(d: AskDeps): Running | 'day-limit' | 'month-limit' {
     for (const p of [...pending.values()]) p.resolve(null);
     book.close(row, spend(), outcome);
     d.onEnd();
-    if (answer) send({ t: 'answer', answer: { ...answer, thorough: book.status(d.admitted.userId, hello.tz).thorough } });
+    if (answer) send({ t: 'answer', answer: { ...answer, thorough: book.status(d.admitted.userId).thorough } });
     else if (outcome === 'failed') send({ t: 'error', reason: 'failed' });
     d.ws.close(code);
   }

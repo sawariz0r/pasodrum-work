@@ -63,15 +63,16 @@ export function openUsage(db: DatabaseSync, limits: { dayUsd: number; monthUsd: 
     const usd = v !== undefined && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : limits[key];
     return Math.round(usd * 1_000_000);
   };
-  const dayOf = (tz: number) => new Date(now() + tz * 60_000).toISOString().slice(0, 10);
-  const monthStart = () => {
-    const d = new Date(now());
+  // The server's UTC date, never the caller's offset: an offset from −720 to 840 can land on three dates at once.
+  const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const monthStart = (at: number) => {
+    const d = new Date(at);
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
   };
   const sum = (stmt: ReturnType<DatabaseSync['prepare']>, ...args: (string | number)[]) => Number((stmt.get(...args) as { n: number }).n);
 
-  function left(userId: string, tz: number) {
-    return { day: limitMicros('dayUsd') - sum(daySpent, dayOf(tz), userId), month: limitMicros('monthUsd') - sum(monthSpent, monthStart()) };
+  function left(userId: string, at: number) {
+    return { day: limitMicros('dayUsd') - sum(daySpent, dayOf(at), userId), month: limitMicros('monthUsd') - sum(monthSpent, monthStart(at)) };
   }
 
   const values = (s: Spend) => [s.calls, s.counts.input, s.counts.cached, s.counts.written, s.counts.output, s.counts.reasoning, s.costMicros, s.ms] as const;
@@ -79,21 +80,22 @@ export function openUsage(db: DatabaseSync, limits: { dayUsd: number; monthUsd: 
   return {
     tag: (userId: string) => createHmac('sha256', tagKey).update(userId).digest('hex'),
 
-    /** Steps 1 to 3 of §6.4, synchronously, so two asks cannot both slip past. */
+    /** Steps 1 to 3 of §6.4, synchronously, so two asks cannot both slip past. One clock reading for the check and the row. */
     open(o: { userId: string; tz: number; depth: Depth; model: string; effort: string }): Opened {
+      const at = now();
       const setAside = CAPS[o.depth].setAsideMicros;
-      const l = left(o.userId, o.tz);
+      const l = left(o.userId, at);
       if (setAside > l.day) return 'day-limit';
       if (setAside > l.month) return 'month-limit';
-      const r = insert.run(now(), dayOf(o.tz), o.tz, o.userId, o.depth, o.model, o.effort, setAside);
+      const r = insert.run(at, dayOf(at), o.tz, o.userId, o.depth, o.model, o.effort, setAside);
       return { id: Number(r.lastInsertRowid) };
     },
     raise: (id: number, s: Spend) => void raise.run(...values(s), id),
     close: (id: number, s: Spend, outcome: Exclude<Outcome, 'open'>) => void settle.run(...values(s), outcome, id),
 
     /** GET /api/assistant/status: no amounts. */
-    status(userId: string, tz: number): Status {
-      const l = left(userId, tz);
+    status(userId: string): Status {
+      const l = left(userId, now());
       const quick = CAPS.quick.setAsideMicros;
       const ask = quick > l.day ? 'day' : quick > l.month ? 'month' : 'ok';
       const thorough: Availability = ask !== 'ok' ? ask : l.day < LOW_MICROS || l.month < LOW_MICROS ? 'low' : 'ok';
