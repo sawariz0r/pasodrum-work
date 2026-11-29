@@ -106,7 +106,7 @@ export function createAssistant({ get, config: given, isClientAccount, isClientO
     const raw = new URL(req.url ?? '/', 'http://invite').searchParams.get('tz');
     const tz = raw !== null && /^-?\d{1,4}$/.test(raw) ? Number(raw) : NaN;
     if (!validTz(tz)) return { status: 400, body: { error: 'bad-tz' } };
-    return { status: 200, body: book!.status(g.userId, tz) };
+    return { status: 200, body: book!.status(g.userId) };
   }
 
   /** /api/assistant/<parts>. Never throws, so nothing from a read reaches the service's error log. */

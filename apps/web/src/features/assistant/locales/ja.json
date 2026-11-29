@@ -21,7 +21,7 @@
   "hintQuick": "数秒",
   "hintThorough": "約1分",
   "hintNone": "本日の残りが不足",
-  "limitDay": "今日の上限に達しました。00:00 にまた使えます。",
+  "limitDay": "今日の上限に達しました。{{time}} にまた使えます。",
   "limitMonth": "今月の上限に達しました。オーナーか管理者が変更できます。",
   "working": "考えています",
   "lookingIn": "{{list}}を調べています…",

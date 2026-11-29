@@ -1,6 +1,7 @@
 // The Assistant panel (AssistantRules, AssistantFollow, AssistantStates, Assistant1024, Assistant800; components
 // Assistant.dc.html and AssistantBits.dc.html). 400 px beside main, 380 px from 1000 to 1279, the whole screen under 1000.
 import { Fragment, useEffect, useLayoutEffect, useRef } from 'react';
+import { formatTime } from '../../app/format';
 import { closeAssistant } from '../../app/rightPanel';
 import { useStore, useWorkspace } from '../../matrix';
 import { IconButton } from '../../ui';
@@ -26,6 +27,12 @@ import {
 } from './session';
 import { useT } from './strings';
 import c from './Panel.module.css';
+
+/** The daily limit follows the server's UTC date, so it starts again at UTC midnight, shown in local time. */
+const nextUtcDay = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
+};
 
 export function Panel() {
   const { t, lang } = useT();
@@ -131,7 +138,7 @@ export function Panel() {
       </div>
       {limit && (
         <div role="status" className={c.limit}>
-          {limit === 'day' ? t('limitDay') : t('limitMonth')}
+          {limit === 'day' ? t('limitDay', { time: formatTime(nextUtcDay(), lang) }) : t('limitMonth')}
         </div>
       )}
       <AskBox

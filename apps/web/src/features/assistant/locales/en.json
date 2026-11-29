@@ -21,7 +21,7 @@
   "hintQuick": "seconds",
   "hintThorough": "about a minute",
   "hintNone": "not enough left today",
-  "limitDay": "That’s today’s limit. It starts again at 00:00.",
+  "limitDay": "That’s today’s limit. It starts again at {{time}}.",
   "limitMonth": "That’s this month’s limit. An Owner or Admin can raise it.",
   "working": "Working",
   "lookingIn": "Looking in {{list}}…",

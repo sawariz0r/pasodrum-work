@@ -79,7 +79,7 @@ The discovery notes were written without building. These are the places where th
 | A proposal opens the normal dialog, filled | `NewIssueDialog` takes no starting values and exists only inside the Boards screen (`apps/web/src/features/boards/Dialogs.tsx:17-35`). | The feature hands over a dialog component that takes starting values (§4.5). |
 | The model is a fake endpoint in tests | The provider URL is hard-coded and no fake exists (`services/invite/src/translate.ts:44`). | The provider is an injected function; tests pass a fake that records every request (§9). |
 | Reserve and refund "as Translate" | Translate counts calls in memory, never reads usage and loses its counters on restart (`services/invite/src/app.ts:48-49`). | Money is counted from the provider's usage report and kept in SQLite from the moment an ask opens (§6). |
-| Limits reset on a UTC day | The approved copy says "It starts again at 00:00." | The day is the asking person's own local day; the month follows the server's clock (§6.3). |
+| Limits reset on a UTC day | The approved copy says "It starts again at 00:00." | The day and the month follow the server's UTC clock; the panel shows the reset in local time (§6.3, D-57). |
 
 ---
 
@@ -741,11 +741,11 @@ A row never holds the ask, the answer, a search word or a tool argument. The set
 
 | Limit | Counts | Clock |
 |---|---|---|
-| Each person, a day | That person's rows for their own local date (`day`) | The asker's. The browser sends its offset from UTC with each ask; the server derives the date from its own clock plus that offset. This makes "It starts again at 00:00." true for each person. |
+| Each person, a day | That person's rows for the current UTC date (`day`) | The server's, in UTC. Never a value from the browser (D-57). The panel shows UTC midnight in the person's local time in "It starts again at {{time}}." |
 | Everyone, a month | Every row opened in the current calendar month (`at`) | The server's, in UTC. Never a value from the browser. |
 
 - Values: `assistant_settings` when set, else `ASSISTANT_DAY_USD` (3) and `ASSISTANT_MONTH_USD` (100).
-- The offset must be a whole number from −720 to 840, or the request is refused. Within that range three dates can be valid at once, so a person who changes their clock could spend up to three days' allowance in one day. The monthly limit and the provider's limit still hold. Accepted for a team.
+- The offset must be a whole number from −720 to 840, or the request is refused. It is stored on the row and used only to show local times; within that range three dates can be valid at once, so it never picks the day.
 
 ### 6.4 Where the limits are enforced
 
@@ -907,7 +907,7 @@ Approved with the spec on 2026-11-23 and logged in `docs/DECISIONS.md` as D-54.
 9. `services/invite` gains a second dependency, `yjs`, run in a worker with size caps (subject to spike 4).
 10. The answer is a strict tool call checked on the server. A number in a sentence must come from what the ask read.
 11. What goes toward a client rests only on what lies in that client's space.
-12. The limits live in the module's own database, changed through an Owner or Admin endpoint. The day is the asker's local day; the month is the server's. Spending is counted from the moment an ask opens.
+12. The limits live in the module's own database, changed through an Owner or Admin endpoint. The day and the month are the server's, in UTC. Spending is counted from the moment an ask opens.
 13. The Assistant has its own provider project and key, with a hard limit switched on.
 14. History is replayed from the browser's memory as untrusted data. The server keeps nothing between asks.
 15. The right-panel host, the header piece, the ⌘K row slot, the settings tab slot and the sign-out hook belong to `app/` and stay when the feature is removed.
