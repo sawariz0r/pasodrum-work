@@ -102,6 +102,10 @@ Cross-link related decisions with `[[D-NN]]`. When superseding, add a new entry 
 - **Sign-in identifier:** a username, or a work email. For an email we try, in order: email bound to an account; the local part when the domain is the server's own (`oscar@pasodrum.work` → `oscar`); the deterministic ID from [[D-07]] (`henrik@nordlys.no` → `henrik_nordlys.no`).
 - **Routes:** `/signin`, `/w/:spaceId/c/:channelId` (ids URL-encoded), catch-all "not available". The URL is the navigation state.
 
+### D-57 · The Assistant's daily limit follows the server's UTC date, amends spec §6.3 · Accepted · 2026-11-29
+- **Why:** the day was the date of the server's clock plus the offset the browser sends with each ask. Offsets from −720 to 840 land on three dates at once, so a team member could open three daily allowances in one real day by changing the offset between asks.
+- **Decision:** the daily limit counts the person's rows for the server's UTC date. `open` reads the clock once and uses that one reading for the check and the row it writes. The offset is still checked and stored, and is used only to show local times. The panel shows the reset as local time ("It starts again at 09:00." in Tokyo).
+
 ### D-56 · The invite service runs without mail and says so, amends D-26 · Accepted · 2026-11-24
 - **Why:** on the CEO's production test no invite email arrived and nothing said why. With `RESEND_API_KEY` empty the mailer fell back to `http://mailpit:8025`, which does not exist in production, and a failed send was only a log line.
 - **Decision:** no fallback host. With neither `RESEND_API_KEY` nor `MAILPIT_URL` the service logs `MAIL IS OFF…` at start, prints `mail via NOTHING`, and every send fails with "mail is not configured". It keeps running: there is no staging (D-18), and refusing to start would take invites, claims, Translate, presence and confirm by email down with it. Send errors carry the provider's reply (first 300 characters) in the log only.
