@@ -194,8 +194,8 @@ const waitFor = async (f: () => boolean, ms = 5000) => {
 
 let on: Awaited<ReturnType<typeof serve>>, off: Awaited<ReturnType<typeof serve>>, shut: Awaited<ReturnType<typeof serve>>;
 const assistants: Assistant[] = [];
-const makeAssistant = (c: AssistantConfig | null, allowIp = () => true) => {
-  const a = createAssistant({ get, config: c, isClientAccount: store.clientAccount, isClientOf: store.clientOf, allowIp, step: fakeStep });
+const makeAssistant = (c: AssistantConfig | null, open = true) => {
+  const a = createAssistant({ get, config: c, isClientAccount: store.clientAccount, isClientOf: store.clientOf, opening: () => (open ? () => {} : null), step: fakeStep });
   assistants.push(a);
   return a;
 };
@@ -209,7 +209,7 @@ before(async () => {
   lea = { id: userId('lea_freelance.dev'), token: l! };
   on = await serve(makeAssistant(config));
   off = await serve(makeAssistant(null));
-  shut = await serve(makeAssistant(config, () => false));
+  shut = await serve(makeAssistant(config, false));
 });
 
 after(() => {

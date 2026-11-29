@@ -7,8 +7,8 @@ import { SYSTEM_LOCALPART, systemAccount } from './help.ts';
 import { isCode, localpartFor, localpartOf, newCode, newPassword, normalizeEmail } from './ids.ts';
 import type { SendMail } from './mail.ts';
 import { MatrixError, type Matrix } from './matrix.ts';
-import { createPresence } from './presence.ts';
-import { ADMIN_LEVEL, OWNER_LEVEL, TTL_MS, canDelete, canInvite, canManage, isGenuine, normalizeRole, rateLimiter, spaceInfo, stateOf, teamOf, type SpaceInfo } from './rules.ts';
+import { createPresence, type Opening } from './presence.ts';
+import { ADMIN_LEVEL, OWNER_LEVEL, TTL_MS, canDelete, canInvite, canManage, isGenuine, normalizeRole, rateLimiter, spaceInfo, stateOf, teamOf, waitingSockets, type SpaceInfo } from './rules.ts';
 import { seal, unseal } from './secret.ts';
 import type { Invite, Store } from './store.ts';
 import { parseRequest, translate as callTranslate, type TranslateConfig } from './translate.ts';
@@ -40,14 +40,22 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const MAX_BODY = 16 * 1024;
 const TRANSLATE_PER_USER_DAY = 150;
+const WAITING_SOCKETS = 64;
+const WAITING_PER_IP = 8;
 const EXTERNAL = 'work.pasodrum.external';
 
 export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPassword, now = Date.now, assistant: fenced }: Deps) {
   const system = systemAccount(mx, store, cfg.serverName, systemPassword, cfg.registrationToken);
   const confirm = confirmRoutes({ cfg, store, mx, sendMail, key: confirmKey, system, now });
   const allow = rateLimiter();
-  const presence = createPresence({ mx, now });
-  const assistant = createAssistant({ get: fenced?.get ?? (() => Promise.reject(new Error('off'))), config: fenced?.config ?? null, isClientAccount: store.clientAccount, isClientOf: store.clientOf, allowIp: (req) => allow(`ip:${clientIp(req)}`, 300, MINUTE), now });
+  const waiting = waitingSockets(WAITING_SOCKETS, WAITING_PER_IP);
+  // A socket upgrade spends the same per-IP budget as a request, and holds a waiting place until it signs in.
+  const opening: Opening = (req, socket) => {
+    const ip = clientIp(req);
+    return allow(`ip:${ip}`, 300, MINUTE) ? waiting(ip, socket) : null;
+  };
+  const presence = createPresence({ mx, opening, now });
+  const assistant = createAssistant({ get: fenced?.get ?? (() => Promise.reject(new Error('off'))), config: fenced?.config ?? null, isClientAccount: store.clientAccount, isClientOf: store.clientOf, opening, now });
   const claiming = new Set<string>();
   const host = new URL(cfg.publicUrl).host;
   const linkFor = (code: string) => `${cfg.publicUrl}/join/${code}`;

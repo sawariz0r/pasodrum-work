@@ -30,8 +30,8 @@ export type AssistantDeps = {
   config: AssistantConfig | null;
   isClientAccount: (userId: string) => boolean;
   isClientOf: (userId: string, spaceId: string) => boolean;
-  /** The service's per-IP limit; upgrades to this path count against it. */
-  allowIp: (req: IncomingMessage) => boolean;
+  /** The service's gate for a new socket (per-IP limit, cap on sockets not signed in): a release to call once an ask has started, or null to refuse. */
+  opening: (req: IncomingMessage, socket: Duplex) => (() => void) | null;
   /** The provider adapter; tests pass a fake that records every request. */
   step?: Step;
   now?: () => number;
@@ -62,7 +62,7 @@ function modelOf(setting: string, prices: Record<string, Price>): Model | null {
   return model && ok ? { model, effort, price } : null;
 }
 
-export function createAssistant({ get, config: given, isClientAccount, isClientOf, allowIp, step: injected, now = Date.now }: AssistantDeps) {
+export function createAssistant({ get, config: given, isClientAccount, isClientOf, opening, step: injected, now = Date.now }: AssistantDeps) {
   const models = given && { quick: modelOf(given.quick, given.prices), thorough: modelOf(given.thorough, given.prices) };
   const config = models?.quick && models.thorough ? given : null;
   const modelFor = (depth: Depth) => models![depth]!;
@@ -123,7 +123,7 @@ export function createAssistant({ get, config: given, isClientAccount, isClientO
     }
   }
 
-  function accept(ws: WebSocket) {
+  function accept(ws: WebSocket, signedIn: () => void) {
     const started = now();
     const controller = new AbortController();
     let stage: 'auth' | 'gate' | 'hello' | 'ask' | 'done' = 'auth';
@@ -190,6 +190,7 @@ export function createAssistant({ get, config: given, isClientAccount, isClientO
         }
         self = ask = started;
         running.add(started);
+        signedIn();
         return;
       }
       ws.close(1008);
@@ -201,11 +202,12 @@ export function createAssistant({ get, config: given, isClientAccount, isClientO
     /** Takes the upgrade for /api/assistant/ask; false for anything else. */
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
       if (new URL(req.url ?? '/', 'http://invite').pathname !== '/api/assistant/ask') return false;
-      if (!allowIp(req)) {
-        socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      const signedIn = opening(req, socket);
+      if (!signedIn) {
+        socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
         return true;
       }
-      wss.handleUpgrade(req, socket, head, accept);
+      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, signedIn));
       return true;
     },
     /** Shutdown: every open ask ends as failed. */
