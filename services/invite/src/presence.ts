@@ -25,7 +25,10 @@ const TOO_MANY = 4429;
 
 type Conn = { id: string; roomId: string; userId: string; ws: WebSocket; data?: unknown; tokens: number; at: number; alive: boolean };
 
-export function createPresence({ mx, now = Date.now }: { mx: Matrix; now?: () => number }) {
+/** The service's gate for a new socket: a release to call once it has signed in, or null when it must be refused. */
+export type Opening = (req: IncomingMessage, socket: Duplex) => (() => void) | null;
+
+export function createPresence({ mx, opening, now = Date.now }: { mx: Matrix; opening: Opening; now?: () => number }) {
   const rooms = new Map<string, Map<string, Conn>>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
 
@@ -86,7 +89,7 @@ export function createPresence({ mx, now = Date.now }: { mx: Matrix; now?: () =>
     } else if ('event' in m) others(c, { from: c.userId, conn: c.id, event: m.event });
   }
 
-  function accept(ws: WebSocket, roomId: string) {
+  function accept(ws: WebSocket, roomId: string, signedIn: () => void) {
     let conn: Conn | null = null;
     let asked = false;
     const late = setTimeout(() => ws.close(UNAUTHORIZED), AUTH_MS);
@@ -106,7 +109,10 @@ export function createPresence({ mx, now = Date.now }: { mx: Matrix; now?: () =>
         (r) => {
           clearTimeout(late);
           if (typeof r === 'number') ws.close(r);
-          else if (ws.readyState === ws.OPEN) conn = r;
+          else if (ws.readyState === ws.OPEN) {
+            conn = r;
+            signedIn();
+          }
         },
         () => ws.close(1011),
       );
@@ -122,7 +128,12 @@ export function createPresence({ mx, now = Date.now }: { mx: Matrix; now?: () =>
         roomId = decodeURIComponent(m?.[1] ?? '');
       } catch { /* stays empty */ }
       if (!roomId.startsWith('!')) return false;
-      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, roomId));
+      const signedIn = opening(req, socket);
+      if (!signedIn) {
+        socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
+        return true;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, roomId, signedIn));
       return true;
     },
     /** Ends every socket, so the HTTP server can close. */

@@ -1,3 +1,5 @@
+import type { Duplex } from 'node:stream';
+
 export type Role = 'staff' | 'external' | 'client';
 export type SpaceKind = 'workspace' | 'client';
 export type InviteState = 'open' | 'used' | 'expired' | 'revoked';
@@ -128,5 +130,32 @@ export function rateLimiter() {
     }
     h.n += 1;
     return h.n <= max;
+  };
+}
+
+/**
+ * Sockets nobody has signed in on yet: at most `total`, and `perIp` from one address. Each holds its place until
+ * the returned release is called or the raw socket closes, so a socket left in its close handshake still counts.
+ */
+export function waitingSockets(total: number, perIp: number) {
+  let all = 0;
+  const byIp = new Map<string, number>();
+  return (ip: string, socket: Duplex): (() => void) | null => {
+    const mine = byIp.get(ip) ?? 0;
+    if (socket.destroyed || all >= total || mine >= perIp) return null;
+    all++;
+    byIp.set(ip, mine + 1);
+    let held = true;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      socket.off('close', release);
+      all--;
+      const n = byIp.get(ip)! - 1;
+      if (n) byIp.set(ip, n);
+      else byIp.delete(ip);
+    };
+    socket.once('close', release);
+    return release;
   };
 }
