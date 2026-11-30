@@ -117,7 +117,11 @@ export function openStore(path: string) {
     supersede: db.prepare('UPDATE invites SET revokedTs = coalesce(revokedTs, ?), secret = NULL WHERE userId = ? AND spaceId = ? AND claimedTs IS NULL'),
     claimedElsewhere: db.prepare('UPDATE invites SET revokedTs = coalesce(revokedTs, ?), secret = NULL WHERE userId = ? AND code != ? AND claimedTs IS NULL'),
     extend: db.prepare('UPDATE invites SET expiresTs = ? WHERE code = ?'),
-    claim: db.prepare('UPDATE invites SET claimedTs = ?, secret = NULL WHERE code = ? AND claimedTs IS NULL'),
+    claim: db.prepare(`UPDATE invites SET claimedTs = $ts WHERE code = $code AND userId = $userId AND claimedTs IS NULL AND revokedTs IS NULL
+      AND secret IS NOT NULL AND expiresTs > $ts
+      AND NOT EXISTS (SELECT 1 FROM invites c WHERE c.userId = invites.userId AND c.claimedTs IS NOT NULL)`),
+    finishClaim: db.prepare('UPDATE invites SET secret = NULL WHERE code = ? AND claimedTs = ?'),
+    releaseClaim: db.prepare('UPDATE invites SET claimedTs = NULL WHERE code = ? AND claimedTs = ? AND secret IS NOT NULL'),
     revoke: db.prepare('UPDATE invites SET revokedTs = ? WHERE code = ? AND claimedTs IS NULL AND revokedTs IS NULL'),
     revokeForUser: db.prepare('UPDATE invites SET revokedTs = ? WHERE userId = ? AND spaceId = ? AND claimedTs IS NULL AND revokedTs IS NULL'),
     revokeForSpace: db.prepare('UPDATE invites SET revokedTs = ? WHERE spaceId = ? AND claimedTs IS NULL AND revokedTs IS NULL'),
@@ -178,13 +182,23 @@ export function openStore(path: string) {
     extend(code: string, expiresTs: number) {
       q.extend.run(expiresTs, code);
     },
+    /**
+     * Takes an open code before anything touches the account; false when it's revoked, expired, used, or another code
+     * already took the account. Then either finishClaim (the password is changed) or releaseClaim (nothing was).
+     */
+    claim(code: string, userId: string, ts: number): boolean {
+      return Number(q.claim.run({ code, userId, ts }).changes) === 1;
+    },
     // The account is claimed: its codes for other spaces die with it.
-    claim(code: string, userId: string, ts: number) {
-      q.claim.run(ts, code);
+    finishClaim(code: string, userId: string, ts: number) {
+      q.finishClaim.run(code, ts);
       q.claimedElsewhere.run(ts, userId, code);
     },
-    revoke(code: string, ts: number) {
-      q.revoke.run(ts, code);
+    releaseClaim(code: string, ts: number) {
+      q.releaseClaim.run(code, ts);
+    },
+    revoke(code: string, ts: number): boolean {
+      return Number(q.revoke.run(ts, code).changes) === 1;
     },
     /** Every open code for this person in this space; returns how many. */
     revokeForUser(userId: string, spaceId: string, ts: number): number {
