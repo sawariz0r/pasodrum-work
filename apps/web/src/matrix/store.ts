@@ -41,7 +41,7 @@ import {
   accessRoleOf, externalRecordOf, knownSpacesOf, linkPreviewOf, linksOf, pinnedIdsOf, stripReplyFallback, threadStats, workspaceOf,
   type ExternalRecord, type PowerFacts, type RoomFacts, type ThreadReply,
 } from './map';
-import { ACCESS_ROLE, archivedLevels, channelUsers, dmLevels, EXTERNAL, externalKey, LEVEL, PINS, powerLevels, withLevel } from './levels';
+import { ACCESS_ROLE, archivedLevels, channelUsers, dmLevels, EXTERNAL, externalKey, LEVEL, PAGES, PINS, powerLevels, SPACE_ARCHIVED, withLevel, type ArchivedRoom } from './levels';
 import { defaultLevel, defaultOps, roomLevel, roomOps, type PushOp, type PushRules } from './push';
 import { createSearch } from './search';
 import { askAssistant, assistantStatus, findRefs, placesOf } from './assistant';
@@ -1979,6 +1979,65 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     return unreached;
   };
 
+  const refusal = (e: unknown) => e instanceof MatrixError && (e.httpStatus === 403 || e.httpStatus === 404);
+  /** A room's join rule lets the space's members in. */
+  const joinsThrough = (rule: Record<string, unknown> | undefined, spaceId: string) => {
+    const allow = Array.isArray(rule?.allow) ? (rule.allow as { type?: unknown; room_id?: unknown }[]) : [];
+    return rule?.join_rule === 'public' || ((rule?.join_rule === 'restricted' || rule?.join_rule === 'knock_restricted') && allow.some((a) => a?.type === 'm.room_membership' && a.room_id === spaceId));
+  };
+  /**
+   * D-28 levels in one room a client space lists, read from the room on the server: only a room whose `m.space.parent`
+   * or join rule names the space, and a room the page tree lists only if it is a page. A room I'm not in I enter through the space; I
+   * stay in a page room (its last member leaving would close it), and leave the others. Resolves to whether its levels
+   * changed, or null for a room that won't let me in, or a page room that refuses (its readers keep it as it was).
+   */
+  const archiveRoom = async (spaceId: string, roomId: string, child: boolean, archived: boolean): Promise<boolean | null> => {
+    const room = client.getRoom(roomId);
+    const passing = !room || !joined(room);
+    if (passing) {
+      visiting.add(roomId);
+      const entered = await client.joinRoom(roomId, { viaServers: [server] }).then(
+        () => true,
+        (e: unknown) => (refusal(e) ? false : Promise.reject(e)),
+      ).catch((e: unknown) => {
+        visiting.delete(roomId);
+        throw e;
+      });
+      if (!entered) {
+        visiting.delete(roomId);
+        return null;
+      }
+    }
+    let kind: ArchivedRoom | undefined;
+    try {
+      const state = await client.roomState(roomId);
+      const of = (type: string, key = '') => state.find((ev) => ev.type === type && ev.state_key === key)?.content;
+      const type = of(EventType.RoomCreate)?.type;
+      if (!((of(EventType.SpaceParent, spaceId)?.via as unknown[] | undefined)?.length || joinsThrough(of(EventType.RoomJoinRules), spaceId)) || type === RoomType.Space) return false;
+      const found: ArchivedRoom = type === PAGES ? 'page' : type === PROJECT_TYPE ? 'project' : 'channel';
+      kind = found;
+      if ((!child && found !== 'page') || (!archived && found === 'channel' && of(CHANNEL_STATE)?.archived === true)) return false;
+      return await writeState(roomId, EventType.RoomPowerLevels, (c) => archivedLevels(c, 'client', archived, found)).catch((e: unknown) =>
+        found === 'page' && refusal(e) ? null : Promise.reject(e),
+      );
+    } finally {
+      if (passing && kind !== 'page') await client.leave(roomId).catch(noop);
+      else if (passing) visiting.delete(roomId);
+    }
+  };
+
+  /**
+   * D-28: an archived page's copy, only for a page room the space's members can already read (joined through the space,
+   * history shared), so a page listed from elsewhere is never copied into it.
+   */
+  const pageCopy = async (spaceId: string, pageId: string): Promise<string | undefined> => {
+    const state = await client.roomState(pageId).catch(() => null);
+    const of = (type: string) => state?.find((ev) => ev.type === type && ev.state_key === '')?.content;
+    const history = of(EventType.RoomHistoryVisibility)?.history_visibility;
+    if (of(EventType.RoomCreate)?.type !== PAGES || !joinsThrough(of(EventType.RoomJoinRules), spaceId) || (history !== 'shared' && history !== 'world_readable')) return undefined;
+    return docsBoards.freezePage(pageId).catch(() => undefined);
+  };
+
   /**
    * DES-05: a room of a client space being deleted: its `m.space.parent` names the space and was set by the room's
    * creator; never a DM, never a room the workspace lists.
@@ -2143,7 +2202,14 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     }
   };
 
-  const docsBoards = createDocsBoards({ client, userId: session.userId, server, ready, person: (id, roomId) => personOf(roomId ? client.getRoom(roomId) : null, id, client.getUser(id)?.displayName) });
+  const docsBoards = createDocsBoards({
+    client,
+    userId: session.userId,
+    server,
+    ready,
+    person: (id, roomId) => personOf(roomId ? client.getRoom(roomId) : null, id, client.getUser(id)?.displayName),
+    teamAdmin: (id) => (workspaceRoom ? levelIn(workspaceRoom, id) >= LEVEL.admin : undefined),
+  });
   // D-37: issue mentions and assignments reach Activity only through joined project rooms (few and quiet), so join them
   // after the first sync and again when a space gains a child, not only when Boards opens.
   void docsBoards.ensureProjects().catch(noop);
@@ -2951,14 +3017,56 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       await ready;
       const space = client.getRoom(spaceId);
       if (!space || !joined(space) || !isClientSpace(space) || !space.currentState.maySendStateEvent(EventType.RoomPowerLevels, me.id)) throw new Error('not-allowed');
-      // Every channel first, the flag last; if any channel refuses, the ones already changed go back. A channel archived on its own stays so.
-      const rooms = childRooms(space).filter((r) => archived || !channelArchived(r));
-      const results = await Promise.allSettled(rooms.map((r) => writeState(r.roomId, EventType.RoomPowerLevels, (c) => archivedLevels(c, 'client', archived))));
-      const failed = results.find((r) => r.status === 'rejected');
-      if (failed) {
-        const changed = rooms.filter((_, i) => results[i]!.status === 'fulfilled' && (results[i] as PromiseFulfilledResult<boolean>).value);
-        await Promise.allSettled(changed.map((r) => writeState(r.roomId, EventType.RoomPowerLevels, (c) => archivedLevels(c, 'client', !archived))));
-        throw forbidden(failed.reason);
+      const spaceLevels = (to: boolean) => writeState(spaceId, EventType.RoomPowerLevels, (c) => archivedLevels(c, 'client', to, 'space'));
+      // Archiving closes the space first: nobody below Admin lists a channel, project or page after its rooms are read from the server.
+      if (archived) await spaceLevels(true).catch((e: unknown) => Promise.reject(forbidden(e)));
+      const state = await client.roomState(spaceId).catch(async (e: unknown) => {
+        if (archived) await spaceLevels(false).catch(noop);
+        throw forbidden(e);
+      });
+      const of = (type: string) => state.find((ev) => ev.type === type && ev.state_key === '')?.content;
+      // A new archive gets a new mark (when its pages froze) and a copy of every page; archiving it again keeps both.
+      const fresh = archived && !(of(SPACE_STATE)?.archived === true && of(SPACE_ARCHIVED)?.archived === true);
+      /** Room id → listed as a child (else only in the page tree). */
+      const rooms = new Map<string, boolean>();
+      for (const ev of state) {
+        if (!ev.state_key || ev.state_key === spaceId) continue;
+        if (ev.type === EventType.SpaceChild && ((ev.content.via as unknown[] | undefined)?.length ?? 0) > 0) rooms.set(ev.state_key, true);
+        else if (ev.type === PAGES && !rooms.has(ev.state_key)) rooms.set(ev.state_key, false);
+      }
+      const ids = [...rooms.keys()];
+      // Every room, then the space, the flag last; if any room refuses, the ones already changed go back. A channel archived on its own stays so.
+      const results = await Promise.allSettled(ids.map((id) => archiveRoom(spaceId, id, rooms.get(id)!, archived)));
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      const refused = failed ?? (archived ? undefined : await spaceLevels(false).then(() => undefined, (reason: unknown) => ({ reason })));
+      if (refused) {
+        const changed = ids.filter((_, i) => results[i]!.status === 'fulfilled' && (results[i] as PromiseFulfilledResult<boolean | null>).value === true);
+        await Promise.allSettled(changed.map((id) => archiveRoom(spaceId, id, rooms.get(id)!, !archived)));
+        if (archived) await spaceLevels(false).catch(noop);
+        throw forbidden(refused.reason);
+      }
+      // Readers of an archived space open its pages from these copies (bound to this archive's mark), so a page room's
+      // creator, who outranks every level, changes nothing they see.
+      if (!archived || fresh) {
+        const at = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        const pages = state.filter((ev) => ev.type === PAGES && ev.state_key && ev.state_key !== spaceId && typeof ev.content.order === 'string').map((ev) => ev.state_key);
+        const copies = archived ? await Promise.all(pages.map((id) => pageCopy(spaceId, id))) : [];
+        await Promise.all(
+          pages.map((id, i) =>
+            writeState(
+              spaceId,
+              PAGES,
+              (content) => {
+                const next = { ...content };
+                if (copies[i]) next.frozen = { url: copies[i], at };
+                else delete next.frozen;
+                return next;
+              },
+              id,
+            ).catch(noop),
+          ),
+        );
+        await writeState(spaceId, SPACE_ARCHIVED, () => (archived ? { archived: true, at } : {})).catch((e: unknown) => Promise.reject(forbidden(e)));
       }
       await writeState(spaceId, SPACE_STATE, (content) => {
         const next = { ...content };

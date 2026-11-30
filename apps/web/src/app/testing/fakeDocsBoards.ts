@@ -311,6 +311,7 @@ export function createFakeDocsBoards(opts: FakeDocsBoardsOptions = {}): FakeDocs
         },
       };
     },
+    freezePage: async () => undefined,
     setTyping() {},
     pageLink: (pageId) => `https://pasodrum.work/docs/${encodeURIComponent(pageId)}`,
 
