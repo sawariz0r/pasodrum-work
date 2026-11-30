@@ -48,7 +48,7 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
   const allow = rateLimiter();
   const presence = createPresence({ mx, now });
   const assistant = createAssistant({ get: fenced?.get ?? (() => Promise.reject(new Error('off'))), config: fenced?.config ?? null, isClientAccount: store.clientAccount, isClientOf: store.clientOf, allowIp: (req) => allow(`ip:${clientIp(req)}`, 300, MINUTE), now });
-  const claiming = new Set<string>();
+  const claiming = new Map<string, { invite: Invite; done: Promise<void> }>();
   const host = new URL(cfg.publicUrl).host;
   const linkFor = (code: string) => `${cfg.publicUrl}/join/${code}`;
   // Calls that reached OpenAI and came back, per UTC day: for everyone (TRANSLATE_DAILY_LIMIT) and per person (150).
@@ -126,6 +126,16 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
       if (!inClientSpace) return false;
     }
     return true;
+  }
+
+  // A claim holds its code until it either takes the account or hands the code back. A revoke's write runs once no claim
+  // it covers is in flight, in the same tick as that check, so it never answers for a claim that then hands its code back.
+  async function afterClaims<T>(covers: (i: Invite) => boolean, write: () => T): Promise<T> {
+    for (;;) {
+      const pending = [...claiming.values()].filter((c) => covers(c.invite)).map((c) => c.done);
+      if (!pending.length) return write();
+      await Promise.allSettled(pending);
+    }
   }
 
   function invite(code: string): Invite {
@@ -213,8 +223,13 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
       claimedTs: null,
       revokedTs: null,
     };
-    store.supersede(userId, spaceId, ts);
-    store.insert(i);
+    const fresh = await afterClaims((x) => x.userId === userId, () => {
+      if (store.latestClaimed(userId)) return false;
+      store.supersede(userId, spaceId, ts);
+      store.insert(i);
+      return true;
+    });
+    if (!fresh) return new Reply(409, { error: 'exists', userId });
     const emailed = await deliver(i).then(() => true, (e: unknown) => {
       console.error(`invite mail failed: ${(e as Error).message}`);
       return false;
@@ -237,6 +252,7 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
   }
 
   async function claim(code: string, body: Record<string, unknown>) {
+    if (claiming.has(code)) throw fail(409, 'busy');
     const i = invite(code);
     const state = stateOf(i, now());
     if (state !== 'open' || !i.secret) throw fail(410, state === 'open' ? 'used' : state);
@@ -245,12 +261,27 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     const password = body.password;
     if (typeof password !== 'string' || password.length < 8 || password.length > 1024) throw fail(400, 'weak-password');
     const language = body.language === 'en' || body.language === 'ja' ? body.language : undefined;
-    if (claiming.has(code)) throw fail(409, 'busy');
-    claiming.add(code);
+    const ts = now();
+    if (!store.claim(code, i.userId, ts)) throw fail(410, 'used');
+    const done = takeAccount(i, i.secret, ts, name, password, language);
+    claiming.set(code, { invite: i, done });
     try {
-      const localpart = localpartOf(i.userId);
-      const temp = unseal(key, i.secret);
-      const token = await mx.login(localpart, temp);
+      await done;
+      return new Reply(200, { userId: i.userId, identifier: localpartOf(i.userId) });
+    } finally {
+      claiming.delete(code);
+    }
+  }
+
+  /** Runs only while store.claim holds the code: the code is spent once the password changes, and handed back if it didn't. */
+  async function takeAccount(i: Invite, secret: string, ts: number, name: string, password: string, language: string | undefined) {
+    const localpart = localpartOf(i.userId);
+    let temp = '';
+    let token: string;
+    let sent = false;
+    try {
+      temp = unseal(key, secret);
+      token = await mx.login(localpart, temp);
       await mx.setDisplayName(token, i.userId, name);
       // An External never joins the workspace, so the app takes its name from here.
       await mx.updateAccountData(token, i.userId, 'work.pasodrum.spaces', (prev) => ({ ...prev, [i.spaceId]: { name: i.spaceName, kind: i.spaceKind } }))
@@ -266,13 +297,27 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
         await mx.updateAccountData(token, i.userId, 'work.pasodrum.settings', (prev) => ({ ...prev, language }))
           .catch((e: unknown) => console.error(`settings account data failed: ${(e as Error).message}`));
       }
+      sent = true;
       await mx.changePassword(token, localpart, temp, password);
-      await mx.logout(token);
-      store.claim(code, i.userId, now());
-      return new Reply(200, { userId: i.userId, identifier: localpart });
-    } finally {
-      claiming.delete(code);
+    } catch (e) {
+      // Once the password change is sent, the code goes back only if the homeserver answered and the temporary password
+      // still signs in; with no answer the change may still land, so the code stays spent.
+      if (!sent || (e instanceof MatrixError && (await signsIn(localpart, temp)))) store.releaseClaim(i.code, ts);
+      throw e;
     }
+    store.finishClaim(i.code, i.userId, ts);
+    await mx.logout(token).catch(() => {});
+  }
+
+  async function signsIn(localpart: string, password: string): Promise<boolean> {
+    let token: string;
+    try {
+      token = await mx.login(localpart, password);
+    } catch {
+      return false;
+    }
+    await mx.logout(token).catch(() => {});
+    return true;
   }
 
   async function resend(req: IncomingMessage, code: string) {
@@ -296,11 +341,12 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
   async function revoke(req: IncomingMessage, code: string) {
     const c = await caller(req);
     const i = invite(code);
-    if (i.claimedTs) throw fail(410, 'used');
+    if (i.claimedTs && !claiming.has(code)) throw fail(410, 'used');
     if (i.revokedTs) return new Reply(204);
     await mayManage(i, c);
     // Only the code dies; the account stays dormant so the same email can be invited again (D-26 amendment).
-    store.revoke(code, now());
+    const used = await afterClaims((x) => x.code === code, () => !store.revoke(code, now()) && !!invite(code).claimedTs);
+    if (used) throw fail(410, 'used');
     return new Reply(204);
   }
 
@@ -311,7 +357,8 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     const state = await mx.roomState(c.token, spaceId);
     const space = state && spaceInfo(state);
     if (!space || !space.joined.has(c.userId) || space.powerOf(c.userId) < ADMIN_LEVEL) throw fail(403, 'not-allowed');
-    return new Reply(200, { revoked: store.revokeForUser(userId, spaceId, now()) });
+    const revoked = await afterClaims((i) => i.userId === userId && i.spaceId === spaceId, () => store.revokeForUser(userId, spaceId, now()));
+    return new Reply(200, { revoked });
   }
 
   /**
@@ -336,7 +383,8 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     // The workspace record and membership above are writable by any Admin; the service's own invites say who is a client.
     // An account nobody claimed signs in only with the sealed temporary password; locking it would break a later re-invite.
     let locked = false;
-    if (!store.unclaimedAccount(userId)) {
+    let revoked = await afterClaims((i) => i.userId === userId, () => (store.unclaimedAccount(userId) ? store.revokeAllForUser(userId, now()) : null));
+    if (revoked === null) {
       if (!system.configured) throw fail(503, 'not-configured');
       try {
         locked = await system.lock(userId);
@@ -344,8 +392,8 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
         if (e instanceof MatrixError && e.status === 403) throw fail(503, 'not-configured');
         throw e;
       }
+      revoked = store.revokeAllForUser(userId, now());
     }
-    const revoked = store.revokeAllForUser(userId, now());
     store.dropConfirmKey(userId);
     return new Reply(200, { revoked, locked });
   }
@@ -362,7 +410,8 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     const wsState = workspaceId && workspaceId !== spaceId && (await mx.roomState(c.token, workspaceId));
     const workspace = wsState && spaceInfo(wsState);
     if (!workspace || !workspace.joined.has(c.userId) || workspace.powerOf(c.userId) < OWNER_LEVEL) throw fail(403, 'not-allowed');
-    return new Reply(200, { revoked: store.revokeForSpace(spaceId, now()) });
+    const revoked = await afterClaims((i) => i.spaceId === spaceId, () => store.revokeForSpace(spaceId, now()));
+    return new Reply(200, { revoked });
   }
 
   async function list(req: IncomingMessage, roomId: string | null) {
