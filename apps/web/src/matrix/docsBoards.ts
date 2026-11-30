@@ -15,6 +15,8 @@ export interface DocsBoardsContext {
   person(userId: string, roomId?: string): Person;
   /** First sync done. */
   ready: Promise<void>;
+  /** A workspace Owner or Admin; undefined when I'm not on the team and can't tell. */
+  teamAdmin(userId: string): boolean | undefined;
 }
 
 /** Every page room the space has listed, deleted ones too (page rooms aren't space children, so removal reaches them here). */
@@ -119,6 +121,7 @@ export function createDocsBoards(ctx: DocsBoardsContext): DocsBoards {
     deletePage: async (pageId) => (await core()).deletePage(pageId),
     setPageLinks: async (pageId, links) => (await core()).setPageLinks(pageId, links),
     openPage,
+    freezePage: async (pageId) => (await core()).freezePage(pageId),
     setTyping: (roomId, typing) => impl?.setTyping(roomId, typing),
     pageLink: (pageId) => `${location.origin}/docs/${enc(pageId)}`,
     uploadMedia: async (roomId, file) => (await core()).uploadMedia(roomId, file),

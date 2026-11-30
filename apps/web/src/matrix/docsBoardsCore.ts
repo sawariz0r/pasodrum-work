@@ -4,6 +4,7 @@ import {
   ClientEvent,
   EventType,
   KnownMembership,
+  MatrixError,
   Method,
   Preset,
   RoomEvent,
@@ -17,8 +18,8 @@ import {
 } from 'matrix-js-sdk';
 import { byOrder, DEFAULT_COLUMNS, type Column, type DocsBoards, type DocsBoardsSnapshot, type Issue, type IssueChange, type PageNode, type PageSession, type Project, type SpacePages } from './docsBoardsTypes';
 import type { DocsBoardsContext } from './docsBoards';
-import type { PageCore } from './docsProvider';
-import { channelUsers, LEVEL, PAGES, powerLevels } from './levels';
+import type { Frozen, PageCore } from './docsProvider';
+import { channelUsers, LEVEL, PAGES, powerLevels, SPACE_ARCHIVED } from './levels';
 import { hydra, share } from './map';
 import type { Person } from './types';
 
@@ -33,6 +34,8 @@ const DESCRIPTION = 'work.pasodrum.boards.description';
 const SPACE_STATE = 'work.pasodrum.space';
 const WATCHED = new Set<string>([PAGE, PROJECT, COLUMNS, ISSUE, DESCRIPTION, EventType.RoomPowerLevels, EventType.RoomName, EventType.SpaceChild, EventType.SpaceParent, EventType.RoomCreate]);
 const LEAVE_AFTER = 5 * 60_000;
+/** How long archive waits for one page to load before it goes without a copy. */
+const FREEZE_WAIT = 30_000;
 /** A write's own echo normally clears its overlay; this is the backstop. */
 const OVERLAY_MAX = 20_000;
 const TYPING_TIMEOUT = 8_000;
@@ -58,6 +61,7 @@ const canonical = (v: unknown) =>
   );
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 const txnId = () => `pd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const forbidden = (e: unknown) => (e instanceof MatrixError && e.errcode === 'M_FORBIDDEN' ? new Error('not-allowed', { cause: e }) : e);
 
 /** Everything but links and presence, which docsBoards.ts answers without loading this. */
 export type DocsBoardsCore = Omit<DocsBoards, 'pageLink' | 'issueLink' | 'presence'>;
@@ -320,6 +324,42 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
     { type: EventType.RoomJoinRules, state_key: '', content: { join_rule: 'restricted', allow: [{ type: 'm.room_membership', room_id: spaceId }] } },
   ];
 
+  /** The page room names this space as its own (parent, or join through it), as I last saw it. */
+  const pageOfSpace = (pageId: string, spaceId: string) => {
+    const state = client.getRoom(pageId)?.currentState;
+    if (!state) return false;
+    if (((contentOf(state.getStateEvents(EventType.SpaceParent, spaceId)).via as unknown[] | undefined)?.length ?? 0) > 0) return true;
+    const allow = contentOf(state.getStateEvents(EventType.RoomJoinRules, '')).allow;
+    return Array.isArray(allow) && allow.some((a: Content | null) => a?.type === 'm.room_membership' && a.room_id === spaceId);
+  };
+  /**
+   * D-28: a page in an archived client space reads as it was when the space was archived: from the copy that archive
+   * saved, when it carries that archive's mark (team readers also want the mark from a workspace Owner or Admin), else
+   * from the room up to that moment. Whether a copy counts rests on the space alone: a page room's creator outranks
+   * every level (room v12) and can rewrite the room's own state. That state only picks among copies (the space the room
+   * names first), then the earliest archive.
+   */
+  const frozenOf = (pageId: string): Frozen | undefined => {
+    let out: Frozen | undefined;
+    let rank = -1;
+    for (const space of spacesJoined()) {
+      const flag = space.currentState.getStateEvents(SPACE_STATE, '');
+      const entry = contentOf(space.currentState.getStateEvents(PAGE, pageId));
+      if (!live(entry) || contentOf(flag).archived !== true) continue;
+      const mark = space.currentState.getStateEvents(SPACE_ARCHIVED, '');
+      const at = contentOf(mark).archived === true ? str(contentOf(mark).at) : undefined;
+      const since = (at ? mark : flag)!.getTs();
+      const saved = (entry.frozen ?? {}) as Content;
+      const copy = at && saved.at === at && ctx.teamAdmin(mark!.getSender()!) !== false ? str(saved.url) : undefined;
+      const r = copy ? (pageOfSpace(pageId, space.roomId) ? 2 : 1) : 0;
+      if (!out || r > rank || (r === rank && since < out.since)) {
+        out = { since, ...(copy ? { copy } : {}) };
+        rank = r;
+      }
+    }
+    return out;
+  };
+
   const pageEntry = (pageId: string) => {
     for (const space of spacesJoined()) {
       const content = stateOf(space, PAGE, pageId);
@@ -440,7 +480,8 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
     async createPage({ spaceId, parent, title }) {
       await ready;
       const space = client.getRoom(spaceId);
-      if (!joined(space) || !space.currentState.maySendStateEvent(PAGE, userId)) throw new Error('not-allowed');
+      // The server decides who may list a page (an archived space refuses below Admin); the room goes if it refuses.
+      if (!joined(space)) throw new Error('not-allowed');
       const { orderAmong } = await import('./order');
       const order = orderAmong(siblingsOf(space, parent), {});
       const { room_id } = await client.createRoom({
@@ -454,7 +495,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
         await write(spaceId, PAGE, room_id, { title: title?.trim() ?? '', ...(parent ? { parent } : {}), order });
       } catch (e) {
         void client.leave(room_id).catch(noop);
-        throw e;
+        throw forbidden(e);
       }
       return room_id;
     },
@@ -507,7 +548,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
         entry = undefined;
       }
       if (!entry) {
-        const core = import('./docsProvider').then((m) => m.openPageSession({ client, server, whenJoined }, pageId));
+        const core = import('./docsProvider').then((m) => m.openPageSession({ client, server, whenJoined, frozen: () => frozenOf(pageId) }, pageId));
         const fresh: CoreEntry = { core, refs: 0 };
         core.then(
           (c) => void (fresh.loaded = c),
@@ -543,13 +584,43 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
         },
       };
     },
+    async freezePage(pageId) {
+      await ready;
+      const { openPageSession } = await import('./docsProvider');
+      const core = await openPageSession({ client, server, whenJoined, frozen: () => frozenOf(pageId) }, pageId).catch(() => null);
+      if (!core) return undefined;
+      try {
+        const loaded = await new Promise<boolean>((resolve) => {
+          const check = () => {
+            const { status } = core.getState();
+            if (status === 'loading') return;
+            done(status === 'ready');
+          };
+          const done = (ok: boolean) => {
+            stop();
+            clearTimeout(timer);
+            resolve(ok);
+          };
+          const stop = core.subscribe(check);
+          const timer = setTimeout(() => done(false), FREEZE_WAIT);
+          check();
+        });
+        const bytes = loaded ? await core.copy() : null;
+        if (!bytes) return undefined;
+        const { content_uri } = await client.uploadContent(new Blob([bytes as Uint8Array<ArrayBuffer>]), { type: 'application/octet-stream', includeFilename: false });
+        return str(content_uri);
+      } finally {
+        core.destroy();
+      }
+    },
     setTyping,
 
     ensureProjects,
     async createProject({ spaceId, name, colour, columns }) {
       await ready;
       const space = client.getRoom(spaceId);
-      if (!joined(space) || !space.currentState.maySendStateEvent(EventType.SpaceChild, userId)) throw new Error('not-allowed');
+      // As with pages, the server decides who may list a project.
+      if (!joined(space)) throw new Error('not-allowed');
       const wanted = name.trim();
       const taken = new Set((snapshot.projects[spaceId] ?? []).map((p) => p.key));
       const base = wanted.normalize('NFKD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 3) || 'PRJ';
@@ -571,7 +642,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
         await client.sendStateEvent(spaceId, EventType.SpaceChild, { via: [server] }, room_id);
       } catch (e) {
         void client.leave(room_id).catch(noop);
-        throw e;
+        throw forbidden(e);
       }
       listed.set(room_id, { spaceId, name: wanted });
       ensured.add(spaceId);
@@ -580,16 +651,14 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
     },
     async createColumn(projectId, title) {
       const room = projectRoom(projectId);
-      if (!room.currentState.maySendStateEvent(COLUMNS, userId)) throw new Error('not-allowed');
       const id = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-      await write(projectId, COLUMNS, '', { columns: [...columnsOf(room), { id, title: title.trim() }] });
+      await write(projectId, COLUMNS, '', { columns: [...columnsOf(room), { id, title: title.trim() }] }).catch((e: unknown) => Promise.reject(forbidden(e)));
     },
     async renameColumn(projectId, columnId, title) {
       const room = projectRoom(projectId);
-      if (!room.currentState.maySendStateEvent(COLUMNS, userId)) throw new Error('not-allowed');
       const columns = columnsOf(room);
       if (!columns.some((c) => c.id === columnId)) throw new Error('not-found');
-      await write(projectId, COLUMNS, '', { columns: columns.map((c) => (c.id === columnId ? { ...c, title: title.trim() } : c)) });
+      await write(projectId, COLUMNS, '', { columns: columns.map((c) => (c.id === columnId ? { ...c, title: title.trim() } : c)) }).catch((e: unknown) => Promise.reject(forbidden(e)));
     },
     async titleColumns(projectId, titles) {
       const room = projectRoom(projectId);

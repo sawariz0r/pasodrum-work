@@ -31,6 +31,8 @@ export interface PageCore extends Omit<PageSession, 'close'> {
   unsent(): boolean;
   /** Sends what's pending now, in a request that outlives the page where it can. */
   flushNow(): void;
+  /** D-28: the whole page once everything known of it is applied; null while some of it is missing. */
+  copy(): Promise<Uint8Array | null>;
   destroy(): void;
 }
 
@@ -55,10 +57,19 @@ export interface ProviderContext {
   server: string;
   /** Resolves once the room is in the sync (or after a timeout). */
   whenJoined(roomId: string): Promise<void>;
+  /** D-28: set while the page's space is archived. */
+  frozen(): Frozen | undefined;
 }
 
-export async function openPageSession({ client, server, whenJoined }: ProviderContext, pageId: string): Promise<PageCore> {
+/** `since`: the server time the space was archived; nothing written after it counts. `copy`: the page as archive saved it, read instead of the room. */
+export type Frozen = { since: number; copy?: string };
+
+/** Docs of open pages, to their `frozen`: the live relay applies nothing to a frozen page either. */
+const frozenDocs = new WeakMap<Y.Doc, () => Frozen | undefined>();
+
+export async function openPageSession({ client, server, whenJoined, frozen }: ProviderContext, pageId: string): Promise<PageCore> {
   const doc = new Y.Doc();
+  frozenDocs.set(doc, frozen);
   const awareness = new Awareness(doc);
   const remote = REMOTE;
   const listeners = new Set<() => void>();
@@ -130,8 +141,11 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
     applying.add(p);
   };
 
-  const take = (id: string, content: Record<string, unknown>) => {
-    if (seen.has(id)) return;
+  /** Applies an update once; false for one sent after the page froze, which is left out. */
+  const take = (id: string, content: Record<string, unknown>, ts: number) => {
+    if (seen.has(id)) return true;
+    const f = frozen();
+    if (f && (f.copy || ts > f.since)) return false;
     seen.add(id);
     sinceSnapshot++;
     if (typeof content.update === 'string') {
@@ -141,14 +155,14 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
         // Not a Yjs update: skip it rather than stop the page.
       }
     } else if (typeof content.url === 'string') applyMedia(content.url);
+    return true;
   };
 
   const onTimeline = (ev: MatrixEvent, room: Room | undefined, toStart: boolean | undefined, removed: boolean) => {
     if (room?.roomId !== pageId || toStart || removed || ev.getType() !== UPDATE) return;
     const id = ev.getId();
     if (!id?.startsWith('$')) return;
-    lastLive = id;
-    take(id, ev.getContent());
+    if (take(id, ev.getContent(), ev.getTs())) lastLive = id;
   };
 
   /** Everything after `upto` (or from the room's start), oldest first. */
@@ -168,8 +182,7 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
       });
       for (const raw of res.chunk) {
         if (raw.type !== UPDATE) continue;
-        lastBackfill = raw.event_id;
-        take(raw.event_id, raw.content);
+        if (take(raw.event_id, raw.content, raw.origin_server_ts)) lastBackfill = raw.event_id;
       }
       if (!res.chunk.length || !res.end || res.end === from) break;
       from = res.end;
@@ -215,7 +228,15 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
     catchUp();
   };
 
+  let wasFrozen = !!frozen();
   const onSync = (s: SyncState) => {
+    // Unarchived: what was left out while frozen comes in now.
+    const thawed = wasFrozen && !frozen();
+    wasFrozen = !!frozen();
+    if (thawed && status === 'ready') {
+      fellBehind();
+      catchUp();
+    }
     const was = online;
     online = isOnline(s);
     if (online && !was && (pending.length || sending)) {
@@ -287,7 +308,8 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
       (e: unknown) => {
         inFlight = null;
         failing();
-        if (e instanceof MatrixError && e.errcode === 'M_FORBIDDEN') void rejoin();
+        // Still in the room, it just refuses (an archived space): the backoff retries, not an instant rejoin.
+        if (e instanceof MatrixError && e.errcode === 'M_FORBIDDEN' && client.getRoom(pageId)?.getMyMembership() !== KnownMembership.Join) void rejoin();
       },
     );
     return inFlight;
@@ -335,6 +357,8 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
 
   const snapshot = () => {
     if (snapshotting) return snapshotting;
+    // A frozen page's doc leaves out what came after the freeze; a snapshot of it would hide that once unarchived.
+    if (frozen()) return Promise.resolve();
     const run = (async () => {
       await drain();
       if (backfilling) await backfilling;
@@ -360,10 +384,20 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
     clearTimeout(loadTimer);
     loadTimer = undefined;
     void (async () => {
-      const snap = (await client.getStateEvent(pageId, SNAPSHOT, '').catch((e: unknown) => {
+      const f = frozen();
+      if (f?.copy) {
+        Y.applyUpdate(doc, await fetchMedia(f.copy), remote);
+        return;
+      }
+      let snap = (await client.getStateEvent(pageId, SNAPSHOT, '').catch((e: unknown) => {
         if (e instanceof MatrixError && e.httpStatus === 404) return {};
         throw e;
       })) as { url?: unknown; upto?: unknown };
+      if (f) {
+        // Only a snapshot from before the page froze; otherwise everything from the room's start.
+        const ev = client.getRoom(pageId)?.currentState.getStateEvents(SNAPSHOT, '');
+        snap = ev && ev.getTs() <= f.since ? (ev.getContent() as typeof snap) : {};
+      }
       if (typeof snap.url === 'string') Y.applyUpdate(doc, await fetchMedia(snap.url), remote);
       await runBackfill(typeof snap.upto === 'string' ? snap.upto : undefined);
     })().then(
@@ -423,18 +457,23 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
     }
   };
 
-  if (client.getRoom(pageId)?.getMyMembership() !== KnownMembership.Join) {
+  let entered = client.getRoom(pageId)?.getMyMembership() === KnownMembership.Join;
+  if (!entered) {
     try {
       await client.joinRoom(pageId, { viaServers: [server] });
+      entered = true;
     } catch (e) {
-      detach();
-      doc.off('update', onUpdate);
-      awareness.destroy();
-      doc.destroy();
-      throw e;
+      // A frozen copy reads without the room, which its creator may have closed.
+      if (!frozen()?.copy) {
+        detach();
+        doc.off('update', onUpdate);
+        awareness.destroy();
+        doc.destroy();
+        throw e;
+      }
     }
   }
-  await whenJoined(pageId);
+  if (entered) await whenJoined(pageId);
   load();
 
   return {
@@ -452,6 +491,11 @@ export async function openPageSession({ client, server, whenJoined }: ProviderCo
     },
     unsent: () => pending.length > 0 || !!sending,
     flushNow,
+    async copy() {
+      if (backfilling) await backfilling;
+      await Promise.all([...applying]);
+      return behind || mediaGaps.size ? null : Y.encodeStateAsUpdate(doc);
+    },
     destroy() {
       destroyed = true;
       detach();
@@ -503,7 +547,7 @@ export function bridgeLive(session: Pick<PageSession, 'doc' | 'awareness'>, pres
   };
   const offEvent = presence.onEvent((event) => {
     const u = (event as { u?: unknown } | null)?.u;
-    if (typeof u !== 'string') return;
+    if (typeof u !== 'string' || frozenDocs.get(doc)?.()) return;
     try {
       Y.applyUpdate(doc, fromBase64(u), REMOTE);
     } catch {

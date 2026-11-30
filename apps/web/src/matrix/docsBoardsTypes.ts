@@ -128,6 +128,8 @@ export interface DocsBoards {
   setPageLinks(pageId: string, links: string[]): Promise<void>;
   /** Joins if needed; rejects when the server refuses the join. */
   openPage(pageId: string): Promise<PageSession>;
+  /** D-28, for archive: the whole page as it reads now, uploaded; undefined when it can't be read in full. */
+  freezePage(pageId: string): Promise<string | undefined>;
   setTyping(roomId: string, typing: boolean): void;
   pageLink(pageId: string): string;
   /** For a page's images and files; resolves to a media reference for store.mediaUrl(). */

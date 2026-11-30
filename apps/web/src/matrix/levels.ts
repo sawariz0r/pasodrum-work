@@ -14,6 +14,8 @@ export type SpaceKind = 'workspace' | 'client';
 export const PINS = 'm.room.pinned_events';
 /** D-37: a space's page tree (state key = page room id); everyone in the space may change it. */
 export const PAGES = 'work.pasodrum.docs.page';
+/** D-28: `{archived: true}` in a client space from the moment it was archived (only archiving writes it); its pages read as they were then. */
+export const SPACE_ARCHIVED = 'work.pasodrum.space.archived';
 
 /**
  * Full m.room.power_levels content for a space or one of its channels. `users` holds explicit levels; in room
@@ -95,9 +97,27 @@ export function withLevel(content: Record<string, unknown>, ids: string[], level
 
 const ARCHIVE_EVENTS = ['m.reaction', 'm.room.redaction'];
 
-/** D-28: an archived channel is read-only below Admin (pins too, M7); unarchiving restores the D-27 values. Everything else stays. */
-export function archivedLevels(content: Record<string, unknown>, kind: SpaceKind, archived: boolean): Record<string, unknown> {
+export type ArchivedRoom = 'channel' | 'page' | 'project' | 'space';
+/** D-37: what each room of a client space lets people below Admin write besides `events_default`, at the level it's made with (undefined: no entry). */
+const OPEN_WRITES: Record<ArchivedRoom, Record<string, number | undefined>> = {
+  channel: {},
+  page: { 'work.pasodrum.docs.update': undefined, 'work.pasodrum.docs.snapshot': LEVEL.client, 'm.room.name': LEVEL.client },
+  project: { 'work.pasodrum.boards.issue': LEVEL.client, 'work.pasodrum.boards.description': LEVEL.client, 'work.pasodrum.boards.columns': LEVEL.staff },
+  space: { [PAGES]: LEVEL.client, 'm.space.child': LEVEL.staff },
+};
+
+/**
+ * D-28: an archived channel is read-only below Admin (pins too, M7), and so are a page's text and a project's issues
+ * and columns; the space's page tree and child list close too. Unarchiving restores the D-27 values. Everything else stays.
+ */
+export function archivedLevels(content: Record<string, unknown>, kind: SpaceKind, archived: boolean, room: ArchivedRoom = 'channel'): Record<string, unknown> {
   const events = { ...((content.events as Record<string, number> | undefined) ?? {}) };
+  for (const [type, open] of Object.entries(OPEN_WRITES[room])) {
+    if (archived) events[type] = LEVEL.admin;
+    else if (open === undefined) delete events[type];
+    else events[type] = open;
+  }
+  if (room === 'space') return { ...content, events };
   for (const type of ARCHIVE_EVENTS) {
     if (archived) events[type] = LEVEL.admin;
     else delete events[type];
