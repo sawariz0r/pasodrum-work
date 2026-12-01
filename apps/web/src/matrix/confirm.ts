@@ -110,7 +110,9 @@ export async function confirmMe(token: string, spaceId?: string): Promise<Confir
   return { email: str(raw.email) ?? '', keyId: str(raw.keyId) ?? null, contact: id ? { id, name: str(c?.name) ?? id } : null };
 }
 
-export const handOverKey = (token: string, key: string, keyId: string) => call('POST', '/key', { token, body: { key, keyId } }).then(() => undefined);
+/** Replacing a held key needs `currentKey` (that key) unless this device and session has just been confirmed by email. */
+export const handOverKey = (token: string, key: string, keyId: string, currentKey?: string) =>
+  call('POST', '/key', { token, body: { key, keyId, ...(currentKey ? { currentKey } : {}) } }).then(() => undefined);
 
 export async function startConfirm(token: string, body: { locale: 'en' | 'ja'; tz?: string; spaceId?: string }) {
   const raw = await call('POST', '/start', { token, body });
@@ -136,6 +138,11 @@ export async function sendHelp(token: string, body: { reason: HelpReason; tz?: s
   return id ? { id, name: str(c?.name) ?? id } : null;
 }
 
+export interface HeldKey {
+  id: string;
+  key: string;
+}
+
 /** What the controller needs from the store and the security controller. */
 export interface EmailConfirmDeps {
   token: string;
@@ -146,6 +153,8 @@ export interface EmailConfirmDeps {
   defaultKeyId(): Promise<string | null>;
   newRecoveryKey(): Promise<string>;
   useRecoveryKey(key: string): Promise<void>;
+  /** The recovery key this session holds in memory, encoded as it is handed over. */
+  heldKey(): HeldKey | null;
   person(id: string, name: string): Person;
   spaceId(): string | undefined;
   locale(): 'en' | 'ja';
@@ -158,8 +167,8 @@ export interface EmailConfirmController {
   kick(force?: boolean): void;
   request(): Promise<void>;
   help(reason: HelpReason): Promise<void>;
-  /** After resetEncryption: the new key goes to the service; on failure the reconcile loop rotates later. */
-  handOver(key: string): Promise<void>;
+  /** After resetEncryption (`previous`: the key held before it): the new key goes to the service; on failure the reconcile loop rotates later. */
+  handOver(key: string, previous: HeldKey | null): Promise<void>;
   /** The service holds the key this account uses now. */
   held(): Promise<boolean>;
   stop(): void;
@@ -181,6 +190,8 @@ export function createEmailConfirm(d: EmailConfirmDeps): EmailConfirmController 
   let helpContact: Person | undefined;
   let view: { emailConfirm: EmailConfirm; helpContact?: Person } = { emailConfirm };
   let heldKeyId: string | null | undefined;
+  /** A key the service held, and this session knows: collected or handed over here. */
+  let known: HeldKey | null = null;
   let seenKeyId: string | null | undefined;
   let changedAt = 0;
   let staff = false;
@@ -220,6 +231,19 @@ export function createEmailConfirm(d: EmailConfirmDeps): EmailConfirmController 
     return me;
   };
 
+  /** undefined: the service holds no key; null: this session can't show the one it holds. */
+  const proofFor = (held: string | null) => {
+    if (!held) return undefined;
+    const mine = d.heldKey();
+    if (mine?.id === held) return mine.key;
+    return known?.id === held ? known.key : null;
+  };
+  const send = async (key: string, keyId: string, proof: string | null | undefined) => {
+    await handOverKey(d.token, key, keyId, proof ?? undefined);
+    known = { id: keyId, key };
+    heldKeyId = keyId;
+  };
+
   const reconcile = async () => {
     const eligible = d.eligible();
     if (staff) return;
@@ -244,13 +268,16 @@ export function createEmailConfirm(d: EmailConfirmDeps): EmailConfirmController 
     // One fresh look per decision: another device may have rotated and handed over meanwhile.
     const me = await loadMe();
     if (!d.needsRecoveryKey() && me.keyId && me.keyId === (await d.defaultKeyId())) return;
+    const proof = proofFor(me.keyId);
+    // The service refuses to replace a key this session can't show: a new one would only be made again and again.
+    if (proof === null && !d.needsRecoveryKey()) return;
+    if (proof && me.keyId) known = { id: me.keyId, key: proof };
     // Throws 'backup-unreadable' (keys not here yet) or 'other': nothing changed, try again later.
     const key = await d.newRecoveryKey();
     const keyId = await d.defaultKeyId();
     if (!keyId) throw new Error('other');
     seenKeyId = keyId;
-    await handOverKey(d.token, key, keyId);
-    heldKeyId = keyId;
+    await send(key, keyId, proof);
   };
 
   const kick = (force = false) => {
@@ -308,6 +335,8 @@ export function createEmailConfirm(d: EmailConfirmDeps): EmailConfirmController 
         if (e instanceof ConfirmError && (e.status === 409 || e.status === 410)) return setPhase({ phase: 'idle' });
         return later();
       }
+      // Even a key that turns out wrong is the service's copy: after Start fresh it proves the hand-over of the new one.
+      if (heldKeyId) known = { id: heldKeyId, key };
       try {
         await d.useRecoveryKey(key);
       } catch (e) {
@@ -360,12 +389,13 @@ export function createEmailConfirm(d: EmailConfirmDeps): EmailConfirmController 
         throw codeOf(e, ['no-contact', 'unreachable']);
       }
     },
-    async handOver(key) {
+    async handOver(key, previous) {
       const keyId = await d.defaultKeyId();
       if (!keyId) throw new Error('other');
       seenKeyId = keyId;
-      await handOverKey(d.token, key, keyId);
-      heldKeyId = keyId;
+      const me = await loadMe();
+      if (previous && previous.id === me.keyId) known = previous;
+      await send(key, keyId, proofFor(me.keyId));
     },
     async held() {
       if (d.device() !== 'confirmed') return false;

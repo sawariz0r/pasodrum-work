@@ -2,7 +2,7 @@
 // SIDE-03: the same emoji step with another person (user verification), before sharing history with them.
 import { ClientEvent, ClientPrefix, MatrixError, Method, type AuthDict, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import {
-  CryptoEvent, decodeRecoveryKey, VerificationPhase, VerificationRequestEvent, VerifierEvent,
+  CryptoEvent, decodeRecoveryKey, encodeRecoveryKey, VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type CryptoApi, type CryptoCallbacks, type ShowSasCallbacks, type VerificationRequest, type Verifier,
 } from 'matrix-js-sdk/lib/crypto-api';
 import type { UIAuthCallback } from 'matrix-js-sdk/lib/interactive-auth';
@@ -49,6 +49,11 @@ export const cryptoCallbacks = (keys: KeyHolder): CryptoCallbacks => ({
   },
   cacheSecretStorageKey: (id, _info, key) => void (keys.current = { id, key }),
 });
+/** The held key as a recovery key, in the form newRecoveryKey returns it. */
+export function heldRecoveryKey(keys: KeyHolder): { id: string; key: string } | null {
+  const key = keys.current && encodeRecoveryKey(keys.current.key);
+  return keys.current && key ? { id: keys.current.id, key } : null;
+}
 
 /** Rust crypto refuses a store that belongs to another account or device; only then is wiping it right. */
 export const isStoreMismatch = (e: unknown) => /account in the store doesn't match/i.test(String((e as Error | undefined)?.message ?? e));

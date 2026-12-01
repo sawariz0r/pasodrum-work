@@ -1,5 +1,5 @@
 // D-38: clients and Externals confirm a new device by email. Routes under /api/invites/confirm.
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { Reply, fail, readJson, type Config } from './app.ts';
 import { clock, renderConfirm, validZone } from './email.ts';
@@ -133,13 +133,40 @@ export function confirmRoutes({ cfg, store, mx, sendMail, key, system, now }: Co
     return new Reply(200, { email: emailOf(c.userId), keyId: store.confirmKey(c.userId)?.keyId ?? null, contact: contacts[0] ?? null });
   }
 
+  const holds = (sealed: string, userId: string, claimed: string) => {
+    let held: string;
+    try {
+      held = unseal(key, sealed, userId);
+    } catch {
+      return false;
+    }
+    const digest = (s: string) => createHash('sha256').update(s).digest();
+    return timingSafeEqual(digest(held), digest(claimed));
+  };
+
+  // The password alone never replaces a held key (it is what new devices collect): the caller proves the current key,
+  // or this device and session has a collectable tap. The write only lands on the exact row that was checked.
   async function putKey(req: IncomingMessage) {
     const c = await caller(req);
-    const { key: recoveryKey, keyId } = await readJson(req);
-    if (typeof recoveryKey !== 'string' || !recoveryKey || recoveryKey.length > 512 || typeof keyId !== 'string' || !keyId || keyId.length > 256) {
+    const { key: recoveryKey, keyId, currentKey } = await readJson(req);
+    if (typeof recoveryKey !== 'string' || !recoveryKey || recoveryKey.length > 512 || typeof keyId !== 'string' || !keyId || keyId.length > 256
+      || (currentKey !== undefined && (typeof currentKey !== 'string' || currentKey.length > 512))) {
       throw fail(400, 'bad-request');
     }
-    store.putConfirmKey(c.userId, seal(key, recoveryKey, c.userId), keyId, now());
+    const t = now();
+    const sealed = seal(key, recoveryKey, c.userId);
+    const held = store.confirmKey(c.userId);
+    if (!held) {
+      if (!store.addConfirmKey(c.userId, sealed, keyId, t)) throw fail(409, 'conflict');
+      return new Reply(204);
+    }
+    let tap: { code: string; since: number } | null = null;
+    if (typeof currentKey !== 'string' || !holds(held.sealed, c.userId, currentKey)) {
+      const r = store.latestConfirmFor(c.userId, c.deviceId, c.session);
+      if (!r || !collectable(r, t)) throw fail(409, 'not-confirmed');
+      tap = { code: r.code, since: t - COLLECT_WITHIN };
+    }
+    if (!store.replaceConfirmKey(c.userId, held.sealed, sealed, keyId, t, tap)) throw fail(409, 'conflict');
     return new Reply(204);
   }
 

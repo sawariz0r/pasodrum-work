@@ -132,6 +132,10 @@ export function openStore(path: string) {
     confirmKey: db.prepare('SELECT sealed, keyId FROM confirm_keys WHERE userId = ?'),
     putConfirmKey: db.prepare(`INSERT INTO confirm_keys VALUES (?, ?, ?, ?)
       ON CONFLICT(userId) DO UPDATE SET sealed = excluded.sealed, keyId = excluded.keyId, updatedTs = excluded.updatedTs`),
+    addConfirmKey: db.prepare('INSERT INTO confirm_keys VALUES (?, ?, ?, ?) ON CONFLICT(userId) DO NOTHING'),
+    replaceConfirmKey: db.prepare(`UPDATE confirm_keys SET sealed = $sealed, keyId = $keyId, updatedTs = $now
+      WHERE userId = $userId AND sealed = $was AND ($code IS NULL OR EXISTS (SELECT 1 FROM confirm_requests r
+        WHERE r.code = $code AND r.userId = $userId AND r.releasedTs IS NULL AND r.replacedTs IS NULL AND r.confirmedTs > $since))`),
     dropConfirmKey: db.prepare('DELETE FROM confirm_keys WHERE userId = ?'),
     replaceConfirms: db.prepare('UPDATE confirm_requests SET replacedTs = ? WHERE userId = ? AND replacedTs IS NULL'),
     insertConfirm: db.prepare(`INSERT INTO confirm_requests VALUES ($code, $userId, $deviceId, $deviceName, $email, $locale, $tz,
@@ -220,6 +224,15 @@ export function openStore(path: string) {
     },
     putConfirmKey(userId: string, sealed: string, keyId: string, ts: number) {
       q.putConfirmKey.run(userId, sealed, keyId, ts);
+    },
+    /** Only when no key is held; false when one is. */
+    addConfirmKey(userId: string, sealed: string, keyId: string, ts: number): boolean {
+      return Number(q.addConfirmKey.run(userId, sealed, keyId, ts).changes) === 1;
+    },
+    /** Only if the held key is still `was` and, with `tap`, that link is still tapped after `since` and not released. */
+    replaceConfirmKey(userId: string, was: string, sealed: string, keyId: string, ts: number, tap: { code: string; since: number } | null): boolean {
+      const r = q.replaceConfirmKey.run({ userId, was, sealed, keyId, now: ts, code: tap?.code ?? null, since: tap?.since ?? 0 });
+      return Number(r.changes) === 1;
     },
     dropConfirmKey(userId: string) {
       q.dropConfirmKey.run(userId);
