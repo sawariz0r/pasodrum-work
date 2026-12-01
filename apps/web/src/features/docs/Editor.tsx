@@ -13,7 +13,7 @@ import { useDocsBoards, useStore, useWorkspace, type Message, type PageSession, 
 import { isImeEnter } from '../../ui';
 import { pagePath } from './actions';
 import { editorExtras } from './editorExtras';
-import { applyBlock, BLOCKS, docsExtensions, type BlockId, type LinkItem } from './extensions';
+import { applyBlock, BLOCKS, docsExtensions, isMediaRef, type BlockId, type LinkItem } from './extensions';
 import { BlockIcons, Grip, PageIcon, Plus } from './icons';
 import { locate } from './model';
 import { sectionKey, sectionPlugin, sectionSource, sectionsOf, type Section, type SectionState } from './sections';
@@ -538,7 +538,7 @@ function ImageView({ node }: NodeViewProps) {
   const src = String(node.attrs.src ?? '');
   const [url, setUrl] = useState<{ src: string; url: string }>();
   useEffect(() => {
-    if (!src.startsWith('mxc://')) return;
+    if (!isMediaRef(src)) return;
     let on = true;
     store.mediaUrl(src).then(
       (u) => on && setUrl({ src, url: u }),
@@ -548,7 +548,7 @@ function ImageView({ node }: NodeViewProps) {
       on = false;
     };
   }, [store, src]);
-  const shown = src.startsWith('mxc://') ? (url?.src === src ? url.url : undefined) : src;
+  const shown = isMediaRef(src) && url?.src === src ? url.url : undefined;
   return (
     <NodeViewWrapper className={s.image}>{shown ? <img src={shown} alt={String(node.attrs.alt ?? '')} draggable={false} /> : <span className={s.imageWait} />}</NodeViewWrapper>
   );
