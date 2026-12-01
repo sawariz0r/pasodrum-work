@@ -32,7 +32,7 @@ import {
 import { CryptoEvent, DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { decryptAttachment, encryptAttachment, sealedFileOf, type SealedFile } from './attachments';
 import { createEmailConfirm } from './confirm';
-import { CRYPTO_DB, createSecurity, cryptoCallbacks, withTimeout, type KeyHolder } from './crypto';
+import { CRYPTO_DB, createSecurity, cryptoCallbacks, heldRecoveryKey, withTimeout, type KeyHolder } from './crypto';
 import { sanitizeHtml, type SanitizedHtml } from './html';
 import { translateSegments } from './translate';
 import { createInvite, InviteError, listInvites, normalizeEmail, removePersonFor, resendInvite, revokeInvitesFor, revokeInvitesForSpace, revokeInvite, type NewInvite } from './invites';
@@ -291,6 +291,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     defaultKeyId: () => client.secretStorage.getDefaultKeyId(),
     newRecoveryKey: () => security.newRecoveryKey(),
     useRecoveryKey: (key) => security.useRecoveryKey(key),
+    heldKey: () => heldRecoveryKey(keys),
     person: (id, name) => person(id, name),
     spaceId: () => clientSpaces()[0]?.roomId,
     locale: () => inviteLocale(),
@@ -3097,9 +3098,10 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     useRecoveryKey: (key) => security.useRecoveryKey(key),
     newRecoveryKey: (password) => security.newRecoveryKey(password),
     async resetEncryption(password) {
+      const previous = heldRecoveryKey(keys);
       const key = await security.resetEncryption(password);
       // D-38: the service gets the new key; the app shows no save step. If this fails, the reconcile loop rotates later.
-      if (confirmByEmail()) await email.handOver(key).catch(() => email.kick(true));
+      if (confirmByEmail()) await email.handOver(key, previous).catch(() => email.kick(true));
       return key;
     },
     async signOutRisk() {
