@@ -7,7 +7,7 @@ import NodeRange from '@tiptap/extension-node-range';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
-import { PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { Doc } from 'yjs';
 import type { SuggestStore } from '../../app/composer/suggest';
 
@@ -43,6 +43,43 @@ export const PageLink = Node.create({
   renderHTML: ({ node, HTMLAttributes }) => ['a', mergeAttributes(HTMLAttributes, { href: `/docs/${encodeURIComponent(String(node.attrs.id))}` }), String(node.attrs.title || '')],
   renderText: ({ node }) => String(node.attrs.title || ''),
 });
+
+export const isMediaRef = (src: unknown): src is string => typeof src === 'string' && src.startsWith('mxc://');
+
+/** Any editor can write any `src` into the shared page, so its HTML (copy, drag, translation) never carries a `src`
+ * the browser would fetch: a media address rides as `data-src`, anything else is dropped. ImageView draws the image. */
+const DocImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      src: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-src') ?? el.getAttribute('src'),
+        renderHTML: (a) => (isMediaRef(a.src) ? { 'data-src': a.src } : {}),
+      },
+    };
+  },
+  parseHTML: () => [{ tag: 'img[data-src]' }, { tag: 'img[src]:not([src^="data:"])' }],
+  addProseMirrorPlugins: () => [new Plugin({ props: { transformPastedHTML: inertImages } })],
+});
+
+/** Pasted or dropped HTML is parsed into elements before any rule runs, so an `<img>` in it would be requested. Image
+ * tags are renamed before parsing (`<image>` parses as `<img>` too) and rebuilt with the address in `data-src`. */
+function inertImages(html: string): string {
+  const box = document.createElement('template');
+  box.innerHTML = html.replace(/<(\/?)(?:img|image)(?=[\s/>])/gi, '<$1docs-img');
+  for (const el of box.content.querySelectorAll('docs-img')) {
+    const img = box.content.ownerDocument.createElement('img');
+    const src = el.getAttribute('data-src') ?? el.getAttribute('src');
+    if (src) img.setAttribute('data-src', src);
+    for (const name of ['alt', 'title', 'width', 'height']) {
+      const value = el.getAttribute(name);
+      if (value !== null) img.setAttribute(name, value);
+    }
+    el.replaceWith(img);
+  }
+  return box.innerHTML;
+}
 
 /** A file that isn't an image: one row with its name and size (FileView). */
 const DocFile = Node.create({
@@ -143,7 +180,7 @@ export function docsExtensions(o: DocsExtensionOptions): AnyExtension[] {
     TableRow,
     TableHeader,
     TableCell,
-    Image.extend({ addNodeView: () => o.views.image }),
+    DocImage.extend({ addNodeView: () => o.views.image }),
     DocFile.extend({ addNodeView: () => o.views.file }),
     Callout,
     PageLink.extend({ addNodeView: () => o.views.pageLink }),
