@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import type { Person } from '../../matrix';
 import { avatarColor, initialsOf, isCjk } from '../../ui';
+import { useMediaUrl } from '../timeline/Media';
 import type { Emoji } from './emoji';
 import type { SuggestState, SuggestStore } from './suggest';
 import s from './Composer.module.css';
@@ -55,25 +56,30 @@ function List<T>({ store, state, label, style, place, row, name }: ListProps<T> 
   );
 }
 
+function MentionAvatar({ person }: { person: Person }) {
+  const initials = initialsOf(person.name);
+  const src = useMediaUrl(person.avatarUrl, true);
+  return (
+    <span className={`${s.optAvatar} ${isCjk(initials) ? s.cjk : ''}`} style={{ background: avatarColor(person.id) }} aria-hidden="true">
+      {src ? <img src={src} alt="" /> : initials}
+    </span>
+  );
+}
+
 export function MentionList(props: ListProps<Person>) {
   const { state } = props;
   return (
     <List
       {...props}
       name={(p) => p.name}
-      row={(p) => {
-        const initials = initialsOf(p.name);
-        return (
-          <>
-            <span className={`${s.optAvatar} ${isCjk(initials) ? s.cjk : ''}`} style={{ background: avatarColor(p.id) }} aria-hidden="true">
-              {p.avatarUrl ? <img src={p.avatarUrl} alt="" /> : initials}
-            </span>
-            <span className={s.optText}>
-              <Hit text={p.name} query={state.query} />
-            </span>
-          </>
-        );
-      }}
+      row={(p) => (
+        <>
+          <MentionAvatar person={p} />
+          <span className={s.optText}>
+            <Hit text={p.name} query={state.query} />
+          </span>
+        </>
+      )}
     />
   );
 }
