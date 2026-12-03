@@ -11,7 +11,7 @@ import { TimelineContext, type TimelineActions } from '../../app/timeline/contex
 import { MessageRow } from '../../app/timeline/MessageRow';
 import { PlainText, RichText } from '../../app/timeline/RichText';
 import { useDocsBoards, useStore, useWorkspace, type Issue, type IssueChange, type Message, type Person, type Project } from '../../matrix';
-import { isImeEnter } from '../../ui';
+import { hexColour, isImeEnter } from '../../ui';
 import { copyText, useAssignable } from './CardMenu';
 import { CalendarIcon, CheckIcon, CloseIcon, ColumnIcon, LinkIcon, MoreIcon } from './icons';
 import { PanelPeers, TypingLine, usePanelLive } from './Live';
@@ -260,7 +260,7 @@ function Props({ project, issue }: { project: Project; issue: Issue }) {
       </button>
       <span className={s.propLabel}>{t('project')}</span>
       <span className={`${s.prop} ${s.propStatic}`}>
-        <span className={s.swatch} style={{ background: project.colour, boxShadow: 'none' }} />
+        <span className={s.swatch} style={{ background: hexColour(project.colour), boxShadow: 'none' }} />
         {project.name}
       </span>
       {picker === 'assignee' && (

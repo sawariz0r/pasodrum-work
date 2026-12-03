@@ -6,7 +6,7 @@ import { NotAvailable } from '../../app/shell/NotAvailable';
 import { DrawerToggle } from '../../app/shell/Drawer';
 import { HeaderEnd } from '../../app/shell/HeaderEnd';
 import { useDocsBoards, useStore, useWorkspace, type Column, type DocsBoardsSnapshot, type Issue, type Person, type Project } from '../../matrix';
-import { Button, EmptyState, Skeleton } from '../../ui';
+import { Button, EmptyState, hexColour, Skeleton } from '../../ui';
 import { Board } from './Board';
 import { ColumnDialog, DeleteIssueDialog, NewIssueDialog, NewProjectDialog } from './Dialogs';
 import { AllIssuesIcon, BoardsGlyph, BoardViewIcon, ListViewIcon, PersonIcon, PlusIcon } from './icons';
@@ -128,7 +128,7 @@ export function BoardsScreen() {
           {lists ? (
             <span className={s.headIcon}>{route.mine ? <PersonIcon size={18} /> : <AllIssuesIcon size={18} />}</span>
           ) : (
-            <span className={s.headSwatch} style={{ background: project!.colour }} />
+            <span className={s.headSwatch} style={{ background: hexColour(project!.colour) }} />
           )}
           <span>{route.mine ? t('myIssues') : route.all ? t('allIssues') : project!.name}</span>
         </h1>

@@ -2,7 +2,7 @@
 import type { KeyboardEvent } from 'react';
 import { CompanyTile } from '../../app/people/Face';
 import { useShowExternal } from '../../app/people/names';
-import { isImeEnter } from '../../ui';
+import { hexColour, isImeEnter } from '../../ui';
 import { DEFAULT_COLUMNS, type Issue, type Project, type Space } from '../../matrix';
 import { ColumnIcon } from './icons';
 import { issueKey, useColumnName, type IssueGroup } from './model';
@@ -43,7 +43,7 @@ export function MineView({ groups, selectedId, onOpen }: { groups: (IssueGroup &
       {groups.map(({ project, issues, space }) => (
         <div key={project.id} role="group" aria-label={project.name}>
           <div className={`${s.listHead} ${s.mineHead}`}>
-            <span className={s.swatch} style={{ background: project.colour, boxShadow: 'none' }} />
+            <span className={s.swatch} style={{ background: hexColour(project.colour), boxShadow: 'none' }} />
             <span className={s.listName}>{project.name}</span>
             <span className={s.colCount}>{issues.length}</span>
             {space && (

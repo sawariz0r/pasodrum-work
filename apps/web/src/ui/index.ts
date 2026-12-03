@@ -2,6 +2,7 @@ export { Avatar, avatarColor, type AvatarProps } from './Avatar';
 export { AttentionDot, Badge, type BadgeProps } from './Badge';
 export { Banner, type BannerProps } from './Banner';
 export { Button, type ButtonProps } from './Button';
+export { hexColour } from './colour';
 export { Dialog, type DialogProps } from './Dialog';
 export { DropLine, type DropLineProps } from './DropLine';
 export { EmptyState, type EmptyStateProps } from './EmptyState';

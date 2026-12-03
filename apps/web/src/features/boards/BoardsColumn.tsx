@@ -2,7 +2,7 @@
 import { Link } from 'react-router';
 import shell from '../../app/shell/Shell.module.css';
 import { myIssues, useDocsBoards, useWorkspace, type Project } from '../../matrix';
-import { Badge, IconButton, sideRow } from '../../ui';
+import { Badge, hexColour, IconButton, sideRow } from '../../ui';
 import { AllIssuesIcon, PencilIcon, PersonIcon } from './icons';
 import { allPath, boardsPath, minePath, openNewProject, useBoardsRoute, useIsTeam, useScope } from './model';
 import s from './Boards.module.css';
@@ -59,7 +59,7 @@ function ProjectRow({ project, current }: { project: Project; current: boolean }
   return (
     <Link to={boardsPath(project.id)} className={[sideRow.row, !current && unread > 0 && sideRow.strong].filter(Boolean).join(' ')} aria-current={current ? 'page' : undefined}>
       <span className={sideRow.icon}>
-        <span className={s.swatch} style={{ background: project.colour }} />
+        <span className={s.swatch} style={{ background: hexColour(project.colour) }} />
       </span>
       <span className={sideRow.name}>{project.name}</span>
       {!current && <Badge count={unread} />}

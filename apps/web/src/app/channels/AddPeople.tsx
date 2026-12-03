@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore, useWorkspace, type AddPeopleRequest, type PendingInvite, type Person, type Space } from '../../matrix';
-import { Button, Dialog, isImeEnter, Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui';
+import { Button, Dialog, hexColour, isImeEnter, Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui';
 import { HashIcon, LockIcon } from '../icons';
 import { Face } from '../people/Face';
 import { SmallCloseIcon } from '../shell/icons';
@@ -352,7 +352,7 @@ export function AddPeopleDialog({ open, targetId, onClose }: { open: boolean; ta
         <>
           <Section label={t('channels.accessRoles')} className={s.apSection}>
             {accessRoles.map((r) => (
-              <Chip key={r.id} on={roles.includes(r.id)} lead={<span className={s.apDot} style={{ background: r.colour }} aria-hidden="true" />} onClick={() => setRoles((l) => toggle(l, r.id))}>
+              <Chip key={r.id} on={roles.includes(r.id)} lead={<span className={s.apDot} style={{ background: hexColour(r.colour) }} aria-hidden="true" />} onClick={() => setRoles((l) => toggle(l, r.id))}>
                 {r.name}
               </Chip>
             ))}
