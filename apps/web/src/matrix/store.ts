@@ -3282,8 +3282,8 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
           .then(
             (og) => linkPreviewOf(url, og),
             (e: unknown) => {
-              // Only a definitive "no preview" is kept; rate limits, server errors and dropped connections may work next time.
-              if (!(e instanceof MatrixError && (e.httpStatus === 400 || e.httpStatus === 404))) previews.delete(url);
+              // Only a definitive "no preview" is kept (403: previews are off, D-57); rate limits, server errors and dropped connections may work next time.
+              if (!(e instanceof MatrixError && (e.httpStatus === 400 || e.httpStatus === 403 || e.httpStatus === 404))) previews.delete(url);
               return null;
             },
           );

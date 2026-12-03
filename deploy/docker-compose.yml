@@ -69,8 +69,8 @@ services:
       CONTINUWUITY_ALLOW_REGISTRATION: "true"
       CONTINUWUITY_ALLOW_LOCAL_PRESENCE: "true"
       CONTINUWUITY_NEW_USER_DISPLAYNAME_SUFFIX: ""
+      # No URL preview allowlist (D-57): Continuwuity reads preview bodies up to MAX_REQUEST_SIZE, not url_preview_max_spider_size.
       CONTINUWUITY_MAX_REQUEST_SIZE: "53000000"
-      CONTINUWUITY_URL_PREVIEW_DOMAIN_CONTAINS_ALLOWLIST: '["*"]'
     expose:
       - "6167"
     volumes:

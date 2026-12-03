@@ -11,7 +11,7 @@ allow_local_presence = true
 new_user_displayname_suffix = ""
 # 50 MB uploads (Batch B) plus request overhead.
 max_request_size = 53000000
-url_preview_domain_contains_allowlist = ["*"]
+# No url_preview_* allowlist (D-57): preview bodies are read up to max_request_size, not url_preview_max_spider_size.
 
 [global.well_known]
 client = "http://localhost:8008"

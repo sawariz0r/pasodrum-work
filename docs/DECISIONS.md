@@ -102,6 +102,11 @@ Cross-link related decisions with `[[D-NN]]`. When superseding, add a new entry 
 - **Sign-in identifier:** a username, or a work email. For an email we try, in order: email bound to an account; the local part when the domain is the server's own (`oscar@pasodrum.work` → `oscar`); the deterministic ID from [[D-07]] (`henrik@nordlys.no` → `henrik_nordlys.no`).
 - **Routes:** `/signin`, `/w/:spaceId/c/:channelId` (ids URL-encoded), catch-all "not available". The URL is the navigation state.
 
+### D-57 · URL previews are off on the homeserver, amends D-33 · Accepted · 2026-12-03
+- **Why:** Continuwuity reads every preview page, og:image, redirect target and video/audio body up to `max_request_size` (53 MB for uploads), never `url_preview_max_spider_size` (still true on upstream main, `src/service/media/preview.rs`). With the `["*"]` allowlist any signed-in account, a client included, could make the homeserver hold many such bodies at once from addresses it controls and run it out of memory.
+- **Decision:** no `url_preview_*` allowlist in production or dev, so every `preview_url` route answers 403 before fetching anything. The upload limit stays. Link cards fall back to the plain link (their designed no-preview state); the app keeps a 403 as a final "no preview".
+- **Turn back on only** with a build whose preview reader honours a small cap (or a preview path of our own that enforces one).
+
 ### D-56 · The invite service runs without mail and says so, amends D-26 · Accepted · 2026-11-24
 - **Why:** on the CEO's production test no invite email arrived and nothing said why. With `RESEND_API_KEY` empty the mailer fell back to `http://mailpit:8025`, which does not exist in production, and a failed send was only a log line.
 - **Decision:** no fallback host. With neither `RESEND_API_KEY` nor `MAILPIT_URL` the service logs `MAIL IS OFF…` at start, prints `mail via NOTHING`, and every send fails with "mail is not configured". It keeps running: there is no staging (D-18), and refusing to start would take invites, claims, Translate, presence and confirm by email down with it. Send errors carry the provider's reply (first 300 characters) in the log only.
