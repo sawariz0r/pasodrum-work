@@ -4,7 +4,7 @@ import * as DM from '@radix-ui/react-dropdown-menu';
 import { useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useStore, type Column, type Issue, type Project } from '../../matrix';
-import { Button, Dialog, IconButton, isImeEnter } from '../../ui';
+import { Button, Dialog, hexColour, IconButton, isImeEnter } from '../../ui';
 import { AlertIcon } from '../../ui/icons';
 import { useAssignable } from './CardMenu';
 import { CalendarIcon, CheckIcon, CloseIcon, ColumnIcon, PersonIcon } from './icons';
@@ -76,7 +76,7 @@ export function NewIssueDialog({ projects, projectId, onClose }: NewIssueProps) 
               <DM.Root modal={false}>
                 <DM.Trigger asChild>
                   <button type="button" className={s.chip}>
-                    <span className={s.chipSwatch} style={{ background: project.colour }} />
+                    <span className={s.chipSwatch} style={{ background: hexColour(project.colour) }} />
                     {project.name}
                   </button>
                 </DM.Trigger>
@@ -85,7 +85,7 @@ export function NewIssueDialog({ projects, projectId, onClose }: NewIssueProps) 
                     <DM.RadioGroup value={project.id} onValueChange={switchProject}>
                       {projects.map((p) => (
                         <DM.RadioItem key={p.id} value={p.id} className={s.opt}>
-                          <span className={s.chipSwatch} style={{ background: p.colour }} />
+                          <span className={s.chipSwatch} style={{ background: hexColour(p.colour) }} />
                           <span>{p.name}</span>
                           <DM.ItemIndicator className={s.optCheck}>
                             <CheckIcon />

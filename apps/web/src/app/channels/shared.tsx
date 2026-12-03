@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useWorkspace, type Channel, type Member, type PendingInvite, type Role, type Space, type WorkspaceSnapshot } from '../../matrix';
-import { avatarColor } from '../../ui';
+import { avatarColor, hexColour } from '../../ui';
 import { LogoMark } from '../icons';
 import { channelPath } from '../places';
 import { useMediaUrl } from '../timeline/Media';
@@ -61,7 +61,7 @@ export function useCopy(): [boolean, (text: string) => void] {
 
 /** A client space's tile colour (D-28): its chosen colour, else one derived from its id. */
 export function spaceColour(space: Space): string {
-  return space.kind === 'workspace' ? '#0E7C66' : (space.colour ?? avatarColor(space.id));
+  return space.kind === 'workspace' ? '#0E7C66' : (hexColour(space.colour) ?? avatarColor(space.id));
 }
 
 /** Client space colours (CreateClientSpace, SpaceSettings), in swatch order. */

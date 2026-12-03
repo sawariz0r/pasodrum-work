@@ -3,7 +3,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore, useWorkspace, type AccessChange, type AccessRole, type ExternalAccess, type Member } from '../../matrix';
-import { isImeEnter, Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui';
+import { hexColour, isImeEnter, Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui';
 import { HashIcon, LockIcon, TrashIcon } from '../icons';
 import { AlertIcon, CheckIcon, PendingIcon, PlusIcon, XIcon } from '../channels/icons';
 import { spaceColour } from '../channels/shared';
@@ -165,7 +165,7 @@ export function AccessPane({ workspaceId, people, access, onChanged }: Props) {
           const on = r ? !draft && r.id === current?.id : true;
           return (
             <button key={r?.id ?? 'new'} type="button" role="listitem" className={s.role} aria-current={on} onClick={() => (r ? select(r.id) : undefined)}>
-              <span className={s.menuDot} style={{ '--dot': role.colour } as CSSProperties} aria-hidden="true" />
+              <span className={s.menuDot} style={{ '--dot': hexColour(role.colour) } as CSSProperties} aria-hidden="true" />
               <span className={s.roleName}>{role.name || t('workspaceSettings.newRole')}</span>
               <span className={s.roleCount}>{r ? count(r.id) : draft!.people.length}</span>
             </button>
@@ -235,7 +235,7 @@ function Editor({ role, workspaceId, people, access, error, onChange, onDelete, 
           {t('workspaceSettings.name')}
         </label>
         <div className={s.nameField}>
-          <span className={s.nameDot} style={{ '--dot': role.colour } as CSSProperties} aria-hidden="true" />
+          <span className={s.nameDot} style={{ '--dot': hexColour(role.colour) } as CSSProperties} aria-hidden="true" />
           <input
             id="access-role-name"
             className={s.nameInput}

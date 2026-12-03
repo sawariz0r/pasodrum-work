@@ -1,3 +1,4 @@
+import { hexColour } from '../ui/colour';
 import { escapeHtml, pillUser, urlsIn } from './html';
 import type { AccessRole, Channel, ConnectionState, LinkPreview, Media, Person, Reaction, Role, Space } from './types';
 
@@ -327,13 +328,16 @@ export function mayChangeRole(mine: number, theirs: number, role: 'owner' | 'adm
   return role === 'owner' || theirs >= 100 ? mine >= 100 : mine >= 50;
 }
 
+/** An access role's colour when its state has none or one that isn't #RRGGBB (the slate swatch). */
+export const ROLE_COLOUR = '#475569';
+
 const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.startsWith('!')))] : []);
 
 /** D-36. `work.pasodrum.access_role` content; empty content (a deleted role) or no name = absent. */
 export function accessRoleOf(id: string, content: unknown): AccessRole | null {
   const c = (content && typeof content === 'object' ? content : {}) as Record<string, unknown>;
   if (typeof c.name !== 'string' || !c.name.trim()) return null;
-  return { id, name: c.name, colour: typeof c.colour === 'string' ? c.colour : '', channels: ids(c.channels), spaces: ids(c.spaces) };
+  return { id, name: c.name, colour: hexColour(c.colour) ?? ROLE_COLOUR, channels: ids(c.channels), spaces: ids(c.spaces) };
 }
 
 export type ExternalRecord = { roles: string[]; channels: string[] };
