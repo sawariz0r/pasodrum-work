@@ -37,7 +37,7 @@ import { sanitizeHtml, type SanitizedHtml } from './html';
 import { translateSegments } from './translate';
 import { createInvite, InviteError, listInvites, normalizeEmail, removePersonFor, resendInvite, revokeInvitesFor, revokeInvitesForSpace, revokeInvite, type NewInvite } from './invites';
 import {
-  arriving as firstRunArriving, connectionOf, emailFromId, FIRST_RUN_HOLD_MS, hydra, looksExternal, mayChangeRole, mediaOf, membershipSummary, powerLevel, reactionsOf, replyFallback, roleOf, sameMembers, share,
+  arriving as firstRunArriving, connectionOf, emailFromId, FIRST_RUN_HOLD_MS, hydra, listedLevel, looksExternal, mayChangeRole, mediaOf, membershipSummary, powerLevel, reactionsOf, replyFallback, roleOf, sameMembers, share,
   accessRoleOf, externalRecordOf, knownSpacesOf, linkPreviewOf, linksOf, pinnedIdsOf, stripReplyFallback, threadStats, workspaceOf,
   type ExternalRecord, type PowerFacts, type RoomFacts, type ThreadReply,
 } from './map';
@@ -1020,22 +1020,85 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     return { content, rooms: new Set([...list(content.rooms), ...anchored]), people: new Set(list(content.people)), first: !Array.isArray(content.people) };
   };
   /**
-   * The rooms whose levels I trust: joined spaces, and joined channels a joined space lists or `work.pasodrum.invited`
-   * lists (an External's workspace channels). Never DMs, typed rooms (pages, projects) or other loose rooms: whoever
-   * makes a room outranks everyone in it.
+   * The rooms I share with people: joined spaces, and joined channels a joined space lists or `work.pasodrum.invited`
+   * lists (an External's workspace channels). Never DMs, typed rooms (pages, projects) or other loose rooms. Membership
+   * only: whoever makes a room writes its levels, so who is Staff comes from vouching spaces.
    */
   const teamRooms = (except?: Room) => {
     const { rooms } = invitedNow();
     return client.getRooms().filter((r) => r !== except && joined(r) && (r.isSpaceRoom() || (!r.getType() && (rooms.has(r.roomId) || childOfMySpace(r.roomId)))));
   };
+  /** D-06: the workspace is the room `#workspace:<server>` names; anyone can make a space and call it that. */
+  let workspaceId: string | undefined;
+  let askingWorkspace: Promise<void> | undefined;
+  const askWorkspace = () =>
+    (askingWorkspace ??= client
+      .getRoomIdForAlias(`#workspace:${server}`)
+      .then((r) => r?.room_id, noop)
+      .then((id) => {
+        if (typeof id === 'string') workspaceId = id;
+        else setTimeout(() => (askingWorkspace = undefined), 30_000);
+      }));
+  /** The spaces the invite service let me in to at claim, checked genuine there (`work.pasodrum.spaces`; the app never writes it). */
+  const claimedSpaces = () => {
+    const content: Record<string, unknown> = client.getAccountData(SPACES as never)?.getContent() ?? {};
+    const kindOf = (v: unknown) => (v && typeof v === 'object' && (v as Record<string, unknown>).kind === 'client' ? 'client' : 'workspace');
+    return new Map(Object.entries(content).map(([id, v]) => [id, kindOf(v)]));
+  };
+  /**
+   * Until the server names it: the joined non-client space (the one the invite service named, if it named spaces) that
+   * was the only one when first seen; a second one joined later doesn't unseat it.
+   */
+  let guessed: Room | undefined;
+  const theWorkspace = () => {
+    if (workspaceId) {
+      const room = client.getRoom(workspaceId);
+      return room && joined(room) ? room : undefined;
+    }
+    const claimed = claimedSpaces();
+    const found = spacesJoined().filter((s) => !isClientSpace(s) && (!claimed.size || claimed.get(s.roomId) === 'workspace'));
+    if (found.length === 1) guessed ??= found[0];
+    return guessed && found.includes(guessed) ? guessed : undefined;
+  };
+  /**
+   * D-36: the spaces whose levels say who is Staff. The team: the workspace. Everyone else: the space the invite service
+   * let them in to. Never channels or spaces I was added to later: whoever made them wrote their levels.
+   */
+  const vouching = () => {
+    const ws = theWorkspace();
+    if (ws) return [ws];
+    const claimed = claimedSpaces();
+    return spacesJoined().filter((s) => claimed.has(s.roomId));
+  };
+  const namedStaff = (r: Room, userId: string) => r.getMember(userId)?.membership === KnownMembership.Join && listedLevel(powerFacts(r), userId) >= LEVEL.staff;
+  const holdsStaff = async (userId: string) => {
+    const rooms = vouching();
+    await Promise.all(rooms.map((r) => r.loadMembersIfNeeded().catch(noop)));
+    return rooms.some((r) => namedStaff(r, userId));
+  };
+  /**
+   * A channel one of my spaces lists: in a space that vouches, or linked or offered by someone who holds Staff. With
+   * nothing vouching and no workspace in sight (a client or External with no claim on record), any of my spaces: none
+   * of them was joined on someone's word.
+   */
+  const listedForMe = async (roomId: string, inviter: string) => {
+    const trusted = vouching();
+    const open = !trusted.length && !spacesJoined().some((s) => !isClientSpace(s));
+    const links = spacesJoined().filter((s) => (s.currentState.getStateEvents(EventType.SpaceChild, roomId)?.getContent().via?.length ?? 0) > 0);
+    if (!links.length) return false;
+    if (open || links.some((s) => trusted.includes(s)) || (await holdsStaff(inviter))) return true;
+    for (const s of links) if (await holdsStaff(s.currentState.getStateEvents(EventType.SpaceChild, roomId)?.getSender() ?? '')) return true;
+    return false;
+  };
   /**
    * D-36 trust anchor for when nothing is joined any more (removed and added again): `work.pasodrum.invited` also keeps
-   * my team rooms and the people at Staff level or above in them. It only grows. An account that never wrote it starts
-   * from the spaces and channels it's in.
+   * my team rooms and the people named at Staff level or above where they vouch. It only grows. An account that never
+   * wrote it starts from the spaces and channels it's in.
    */
   let remembering: ReturnType<typeof setTimeout> | undefined;
   const rememberTeam = () => {
-    remembering ??= setTimeout(() => {
+    remembering ??= setTimeout(async () => {
+      await askWorkspace();
       remembering = undefined;
       if (stopped) return;
       const was = invitedNow();
@@ -1043,16 +1106,17 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       const team = was.first ? client.getRooms().filter((r) => ours(r) && !visiting.has(r.roomId) && (r.isSpaceRoom() || (!r.getType() && !isDirect(r, direct)))) : teamRooms();
       const rooms = new Set([...was.rooms, ...team.map((r) => r.roomId)]);
       const people = new Set(was.people);
-      for (const r of team) {
+      const vouched = vouching();
+      await Promise.all(vouched.map((r) => r.loadMembersIfNeeded().catch(noop)));
+      for (const r of vouched) {
         const f = powerFacts(r);
-        for (const id of [...f.creators, ...Object.keys(f.users ?? {})]) if (id !== me.id && powerLevel(f, id) >= LEVEL.staff) people.add(id);
+        for (const id of [...f.creators, ...Object.keys(f.users ?? {})]) if (id !== me.id && namedStaff(r, id)) people.add(id);
       }
       const listed = Array.isArray(was.content.rooms) ? new Set(was.content.rooms).size : -1;
       if (!was.first && rooms.size === listed && people.size === was.people.size) return;
       client.setAccountData(INVITED as never, { ...was.content, rooms: [...rooms], people: [...people] } as never).catch(noop);
     }, 2_000);
   };
-  const holdsStaff = (userId: string) => teamRooms().some((r) => levelIn(r, userId) >= LEVEL.staff);
   const sharesRoom = async (userId: string, except?: Room) => {
     const rooms = teamRooms(except);
     await Promise.all(rooms.map((r) => r.loadMembersIfNeeded().catch(noop)));
@@ -1072,18 +1136,19 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
   /**
    * D-07/D-36: no accept step, but only from inside. Spaces and channels: the ones `work.pasodrum.invited` lists (the
    * invite service at claim, then my team rooms); with no team room left, also from the people it lists. Spaces: from
-   * someone at Staff level or above in a team room of mine. Channels: inside one of my spaces; with no workspace
-   * (Externals, clients) also from someone at Staff level in a team room of mine. DMs: everyone in them shares a team
-   * room with me (no bridge between client spaces) and nobody joined is hidden from the invite; a group only when I'm
-   * in the workspace or the inviter is at Staff level or above. Anything else waits unanswered.
+   * someone who holds Staff (joined and named at Staff level or above in a space that vouches). Channels: one of my
+   * spaces lists (listedForMe); with no workspace (Externals, clients) also from someone who holds Staff. DMs: everyone
+   * in them shares a team room with me (no bridge between client spaces) and nobody joined is hidden from the invite; a
+   * group only when I'm in the workspace or the inviter holds Staff. Anything else waits unanswered.
    */
   const trusts = async (room: Room, inviter: string, dm: boolean) => {
-    const inWorkspace = spacesJoined().some((s) => !isClientSpace(s));
     if (!dm) {
       const known = invitedNow();
       if (known.rooms.has(room.roomId) || (!teamRooms().length && known.people.has(inviter))) return true;
-      return room.isSpaceRoom() ? holdsStaff(inviter) : childOfMySpace(room.roomId) || (!inWorkspace && holdsStaff(inviter));
     }
+    await askWorkspace();
+    const inWorkspace = !!theWorkspace();
+    if (!dm) return room.isSpaceRoom() ? holdsStaff(inviter) : (await listedForMe(room.roomId, inviter)) || (!inWorkspace && (await holdsStaff(inviter)));
     const others = othersIn(room);
     // D-38: help DMs from the system sender, for the team only; nobody else in them.
     if (inviter === SYSTEM_ID) return inWorkspace && others.every((id) => id === SYSTEM_ID);
@@ -1091,7 +1156,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
     for (const id of others) if (!(await sharesRoom(id))) return false;
     // The invite shows only some members; a joined one it doesn't show could be anyone.
     const count = await joinedCount(room.roomId);
-    if ((others.length > 1 || (count ?? 0) > 1) && !inWorkspace && !holdsStaff(inviter)) return false;
+    if ((others.length > 1 || (count ?? 0) > 1) && !inWorkspace && !(await holdsStaff(inviter))) return false;
     return count === undefined || (count !== null && count <= room.getMembers().filter((m) => m.userId !== me.id && m.membership === KnownMembership.Join).length);
   };
   /**

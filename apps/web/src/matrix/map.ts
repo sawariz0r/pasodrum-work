@@ -314,6 +314,13 @@ export function powerLevel(f: PowerFacts, userId: string): number {
   return typeof f.usersDefault === 'number' ? f.usersDefault : 0;
 }
 
+/** A level someone was given by name (a creator, or an entry in `users`). `users_default` names nobody, so it vouches for nobody. */
+export function listedLevel(f: PowerFacts, userId: string): number {
+  if (f.creators.includes(userId)) return Infinity;
+  const level = f.users?.[userId];
+  return typeof level === 'number' ? level : 0;
+}
+
 /** D-06: Owner/Admin from the workspace power level; otherwise which space the person is in. */
 export function roleOf(level: number, home: 'workspace' | 'client' | 'none'): Role {
   if (level >= 100) return 'owner';
