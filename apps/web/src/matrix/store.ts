@@ -33,7 +33,7 @@ import { CryptoEvent, DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api
 import { decryptAttachment, encryptAttachment, sealedFileOf, type SealedFile } from './attachments';
 import { createEmailConfirm } from './confirm';
 import { CRYPTO_DB, createSecurity, cryptoCallbacks, withTimeout, type KeyHolder } from './crypto';
-import { spaceColourOf } from './colours';
+import { hexColourOf, spaceColourOf } from './colours';
 import { sanitizeHtml, type SanitizedHtml } from './html';
 import { translateSegments } from './translate';
 import { createInvite, InviteError, listInvites, normalizeEmail, removePersonFor, resendInvite, revokeInvitesFor, revokeInvitesForSpace, revokeInvite, type NewInvite } from './invites';
@@ -3203,7 +3203,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       await ready;
       if (!workspaceRoom || !mayState(workspaceRoom, me.id, ACCESS_ROLE)) throw new Error('not-allowed');
       const id = role.id ?? crypto.randomUUID();
-      const saved: AccessRole = { id, name: role.name.trim(), colour: role.colour, channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
+      const saved: AccessRole = { id, name: role.name.trim(), colour: hexColourOf(role.colour) ?? '', channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
       if (!saved.name) throw new Error('other');
       await writeState(workspaceRoom.roomId, ACCESS_ROLE, () => ({ name: saved.name, colour: saved.colour, channels: saved.channels, spaces: saved.spaces }), id).catch((e: unknown) =>
         Promise.reject(forbidden(e)),

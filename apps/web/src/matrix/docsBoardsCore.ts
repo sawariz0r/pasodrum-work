@@ -18,6 +18,7 @@ import {
 import { byOrder, DEFAULT_COLUMNS, type Column, type DocsBoards, type DocsBoardsSnapshot, type Issue, type IssueChange, type PageNode, type PageSession, type Project, type SpacePages } from './docsBoardsTypes';
 import type { DocsBoardsContext } from './docsBoards';
 import type { PageCore } from './docsProvider';
+import { hexColourOf } from './colours';
 import { channelUsers, LEVEL, PAGES, powerLevels } from './levels';
 import { hydra, share } from './map';
 import type { Person } from './types';
@@ -180,7 +181,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
       spaceId,
       name: str(contentOf(room.currentState.getStateEvents(EventType.RoomName, '')).name) ?? listed.get(room.roomId)?.name ?? '',
       key: str(meta.key) ?? '',
-      colour: str(meta.colour) ?? FALLBACK_COLOUR,
+      colour: hexColourOf(meta.colour) ?? FALLBACK_COLOUR,
       columns: columnsOf(room),
       issues: issuesOf(room),
       loading: !room.currentState.getStateEvents(EventType.RoomCreate, ''),
@@ -563,7 +564,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
         power_level_content_override: roomLevels(space, { [ISSUE]: 0, [DESCRIPTION]: 0, [COLUMNS]: isClientSpace(space) ? LEVEL.staff : 0 }),
         initial_state: [
           ...childState(spaceId),
-          { type: PROJECT, state_key: '', content: { key, colour } },
+          { type: PROJECT, state_key: '', content: { key, colour: hexColourOf(colour) ?? FALLBACK_COLOUR } },
           { type: COLUMNS, state_key: '', content: { columns } },
         ],
       });
