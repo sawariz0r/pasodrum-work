@@ -100,13 +100,13 @@ describe('client spaces', () => {
       if (space) seen.push(s.channels[space.id]?.length ?? 0);
     });
     try {
-      ({ spaceId, channelId } = await ingrid.store.createClientSpace({ name: `  ${name} `, colour: '#7A3E9D', channels: ['general', ' questions ', 'General'], team: [JONAS, INGRID, HENRIK, '@ghost:example.org'], clientEmails: emails }));
+      ({ spaceId, channelId } = await ingrid.store.createClientSpace({ name: `  ${name} `, colour: '#5B3E8C', channels: ['general', ' questions ', 'General'], team: [JONAS, INGRID, HENRIK, '@ghost:example.org'], clientEmails: emails }));
     } finally {
       stop();
     }
     madeSpaces.push(spaceId);
     const snap = ingrid.store.getSnapshot();
-    expect(spaceNamed(snap, name)).toEqual({ id: spaceId, name, kind: 'client', colour: '#7A3E9D' });
+    expect(spaceNamed(snap, name)).toEqual({ id: spaceId, name, kind: 'client', colour: '#5B3E8C' });
     expect(snap.channels[spaceId]!.map((c) => c.name)).toEqual(['general', 'questions']);
     expect(snap.channels[spaceId]![0]!.id).toBe(channelId);
     second = snap.channels[spaceId]![1]!.id;
@@ -115,7 +115,7 @@ describe('client spaces', () => {
     expect(seen.filter((n) => n !== 2)).toEqual([]);
 
     const t = ingrid.session.accessToken;
-    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#7A3E9D' });
+    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#5B3E8C' });
     // Only workspace people join the team: Henrik (a client) and an unknown id are ignored.
     expect(await state(t, spaceId, 'm.room.power_levels')).toMatchObject({ users: { [JONAS]: 10 }, invite: 10, events: { 'm.space.child': 10 } });
     expect(Object.keys((await state(t, spaceId, 'm.room.power_levels')).users as object)).toEqual([JONAS]);
@@ -130,7 +130,7 @@ describe('client spaces', () => {
 
     await until(jonas.store, (s) => s.channels[spaceId]?.length === 2 && s);
     expect(jonas.store.getSnapshot().myRoles[spaceId]).toBe('staff');
-    expect(spaceNamed(jonas.store.getSnapshot(), name)?.colour).toBe('#7A3E9D');
+    expect(spaceNamed(jonas.store.getSnapshot(), name)?.colour).toBe('#5B3E8C');
 
     if (clientEmail) {
       const pending = (await ingrid.store.pendingInvites(channelId)).find((p) => p.email === clientEmail)!;
@@ -183,33 +183,33 @@ describe('client spaces', () => {
 
   it('updateSpace renames and recolours (Owners/Admins); a taken name is refused', async () => {
     const renamed = `${name} Ltd`;
-    await ingrid.store.updateSpace(spaceId, { name: renamed, colour: '#0E7C66' });
-    expect(ingrid.store.getSnapshot().spaces.find((s) => s.id === spaceId)).toMatchObject({ name: renamed, colour: '#0E7C66' });
-    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66' });
-    await until(jonas.store, (s) => s.spaces.find((x) => x.id === spaceId)?.colour === '#0E7C66');
+    await ingrid.store.updateSpace(spaceId, { name: renamed, colour: '#1F6F5C' });
+    expect(ingrid.store.getSnapshot().spaces.find((s) => s.id === spaceId)).toMatchObject({ name: renamed, colour: '#1F6F5C' });
+    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C' });
+    await until(jonas.store, (s) => s.spaces.find((x) => x.id === spaceId)?.colour === '#1F6F5C');
     expect((await rejection(ingrid.store.updateSpace(spaceId, { name: 'NORDLYS' })))?.message).toBe('name-taken');
-    expect((await rejection(jonas.store.updateSpace(spaceId, { colour: '#FF0000' })))?.message).toBe('not-allowed');
+    expect((await rejection(jonas.store.updateSpace(spaceId, { colour: '#9A3B3B' })))?.message).toBe('not-allowed');
     await ingrid.store.updateSpace(spaceId, { name });
   });
 
   it('setMainContact: Owners/Admins mark and unmark; a Member is refused by the server', async () => {
     const t = jonas.session.accessToken;
-    const put = await mx(t, 'PUT', `/_matrix/client/v3/rooms/${E(spaceId)}/state/work.pasodrum.space/`, { kind: 'client', colour: '#0E7C66', contacts: [JONAS] });
+    const put = await mx(t, 'PUT', `/_matrix/client/v3/rooms/${E(spaceId)}/state/work.pasodrum.space/`, { kind: 'client', colour: '#1F6F5C', contacts: [JONAS] });
     expect(put.status).toBe(403);
     expect((await rejection(jonas.store.setMainContact(spaceId, JONAS, true)))?.message).toBe('not-allowed');
     await ingrid.store.setMainContact(spaceId, JONAS, true);
-    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66', contacts: [JONAS] });
+    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C', contacts: [JONAS] });
     await until(jonas.store, (s) => s.spaces.find((x) => x.id === spaceId)?.contacts?.[0] === JONAS);
     await ingrid.store.setMainContact(spaceId, JONAS, false);
-    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66' });
+    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C' });
     expect(ingrid.store.getSnapshot().spaces.find((s) => s.id === spaceId)).not.toHaveProperty('contacts');
   });
 
   it('colour and archive saved at the same moment both stick (writes go one at a time)', async () => {
-    await Promise.all([ingrid.store.updateSpace(spaceId, { colour: '#123456' }), ingrid.store.setArchived(spaceId, true)]);
-    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#123456', archived: true });
-    await Promise.all([ingrid.store.setArchived(spaceId, false), ingrid.store.updateSpace(spaceId, { colour: '#0E7C66' })]);
-    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66' });
+    await Promise.all([ingrid.store.updateSpace(spaceId, { colour: '#7A4B2A' }), ingrid.store.setArchived(spaceId, true)]);
+    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#7A4B2A', archived: true });
+    await Promise.all([ingrid.store.setArchived(spaceId, false), ingrid.store.updateSpace(spaceId, { colour: '#1F6F5C' })]);
+    expect(await state(ingrid.session.accessToken, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C' });
   });
 
   it('setArchived: every channel read-only below Admin, nobody removed, tile sorts last; unarchive restores D-27', async () => {
@@ -219,7 +219,7 @@ describe('client spaces', () => {
     await ingrid.store.setArchived(spaceId, true);
     try {
       expect(ingrid.store.getSnapshot().spaces.at(-1)).toMatchObject({ id: spaceId, archived: true });
-      expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66', archived: true });
+      expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C', archived: true });
       expect(await state(t, channelId, 'm.room.power_levels')).toMatchObject({ events_default: 50, events: { 'm.reaction': 50, 'm.room.redaction': 50 }, users: { [JONAS]: 10 } });
       expect((await post(channelId)).status).toBe(403);
       expect((await post(second)).status).toBe(403);
@@ -229,7 +229,7 @@ describe('client spaces', () => {
       await ingrid.store.setArchived(spaceId, false);
     }
     expect(ingrid.store.getSnapshot().spaces.find((s) => s.id === spaceId)).not.toHaveProperty('archived');
-    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#0E7C66' });
+    expect(await state(t, spaceId, 'work.pasodrum.space')).toEqual({ kind: 'client', colour: '#1F6F5C' });
     const pl = await state(t, channelId, 'm.room.power_levels');
     expect(pl.events_default).toBe(0);
     expect(pl.events).not.toHaveProperty('m.reaction');
@@ -287,7 +287,7 @@ describe('delete a client space (DES-05)', () => {
   beforeAll(async () => {
     const emails = (await mayInvite()) ? [`m5-del-${stamp()}@acme.example`] : [];
     // Made by an Admin (room v12 creator: nobody can kick her); Sofia, the Owner, joins as team.
-    const made = await ingrid.store.createClientSpace({ name, colour: '#7A3E9D', channels: ['general', 'notes'], team: [JONAS, SOFIA], clientEmails: emails });
+    const made = await ingrid.store.createClientSpace({ name, colour: '#5B3E8C', channels: ['general', 'notes'], team: [JONAS, SOFIA], clientEmails: emails });
     spaceId = made.spaceId;
     madeSpaces.push(spaceId);
     keep = (await sofia.store.createClientSpace({ name: `M5 keep ${stamp()}`, colour: '#2F4A6D', channels: ['general'], team: [INGRID, JONAS], clientEmails: [] })).spaceId;
