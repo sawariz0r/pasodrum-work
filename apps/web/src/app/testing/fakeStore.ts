@@ -1,5 +1,5 @@
 // In-memory WorkspaceStore with the canvas workspace, for tests and /dev screens. No server.
-import { PasswordRequired, type Answer, type Ref, type Status } from '../../matrix';
+import { accessRoleColour, PasswordRequired, type Answer, type Ref, type Status } from '../../matrix';
 import { createFakeDocsBoards } from './fakeDocsBoards';
 import type { AccessChange, AccessRole, ActivityItem, AddPeopleResult, Channel, ConnectionState, Device, Dm, Draft, EmailConfirm, ExternalAccess, FilesPage, HelpReason, JoinableChannel, LinkPreview, Media, Member, Message, NotifyLevel, PendingInvite, Person, Reaction, Role, SasEmoji, SearchHit, Security, Space, ThreadSummary, Timeline, Upload, WorkspaceSnapshot, WorkspaceStore } from '../../matrix';
 
@@ -1340,7 +1340,7 @@ export function createFakeStore(opts: FakeStoreOptions = {}): WorkspaceStore & {
     async saveAccessRole(input) {
       mayManage();
       const id = input.id ?? `role-${localId++}`;
-      const next: AccessRole = { id, name: input.name, colour: input.colour, channels: [...input.channels], spaces: [...input.spaces] };
+      const next: AccessRole = { id, name: input.name, colour: accessRoleColour(input.colour), channels: [...input.channels], spaces: [...input.spaces] };
       accessRoles = accessRoles.some((r) => r.id === id) ? accessRoles.map((r) => (r.id === id ? next : r)) : [...accessRoles, next];
       return { id, ...followAll(holders(id)) };
     },

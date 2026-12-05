@@ -2,7 +2,7 @@
 // Changes save as you make them; membership follows in this app (D-36). Channels: only ones I'm in (I can only grant what I'm in).
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStore, useWorkspace, type AccessChange, type AccessRole, type ExternalAccess, type Member } from '../../matrix';
+import { ACCESS_ROLE_COLOURS as colours, accessRoleColour, useStore, useWorkspace, type AccessChange, type AccessRole, type ExternalAccess, type Member } from '../../matrix';
 import { isImeEnter, Menu, MenuContent, MenuItem, MenuTrigger } from '../../ui';
 import { HashIcon, LockIcon, TrashIcon } from '../icons';
 import { AlertIcon, CheckIcon, PendingIcon, PlusIcon, XIcon } from '../channels/icons';
@@ -10,16 +10,6 @@ import { spaceColour } from '../channels/shared';
 import { Face } from '../people/Face';
 import { HistoryIcon } from '../security/icons';
 import s from './Workspace.module.css';
-
-/** Access role colours, in swatch order (PeopleAccess). */
-const colours = [
-  ['teal', '#0F766E'],
-  ['amber', '#B45309'],
-  ['blue', '#1D4ED8'],
-  ['purple', '#7E22CE'],
-  ['pink', '#BE185D'],
-  ['slate', '#475569'],
-] as const;
 
 type Draft = Omit<AccessRole, 'id'> & { id?: string; people: string[] };
 
@@ -165,7 +155,7 @@ export function AccessPane({ workspaceId, people, access, onChanged }: Props) {
           const on = r ? !draft && r.id === current?.id : true;
           return (
             <button key={r?.id ?? 'new'} type="button" role="listitem" className={s.role} aria-current={on} onClick={() => (r ? select(r.id) : undefined)}>
-              <span className={s.menuDot} style={{ '--dot': role.colour } as CSSProperties} aria-hidden="true" />
+              <span className={s.menuDot} style={{ '--dot': accessRoleColour(role.colour) } as CSSProperties} aria-hidden="true" />
               <span className={s.roleName}>{role.name || t('workspaceSettings.newRole')}</span>
               <span className={s.roleCount}>{r ? count(r.id) : draft!.people.length}</span>
             </button>
@@ -235,7 +225,7 @@ function Editor({ role, workspaceId, people, access, error, onChange, onDelete, 
           {t('workspaceSettings.name')}
         </label>
         <div className={s.nameField}>
-          <span className={s.nameDot} style={{ '--dot': role.colour } as CSSProperties} aria-hidden="true" />
+          <span className={s.nameDot} style={{ '--dot': accessRoleColour(role.colour) } as CSSProperties} aria-hidden="true" />
           <input
             id="access-role-name"
             className={s.nameInput}

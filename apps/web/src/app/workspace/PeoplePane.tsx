@@ -2,7 +2,7 @@
 import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { useStore, useWorkspace, type AccessRole, type Member, type Person, type Role } from '../../matrix';
+import { accessRoleColour, useStore, useWorkspace, type AccessRole, type Member, type Person, type Role } from '../../matrix';
 import { Button, IconButton, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../ui';
 import { HashIcon, LockIcon, MoreIcon, SearchIcon } from '../icons';
 import { CheckIcon, LeaveIcon, PendingIcon, UserPlusIcon } from '../channels/icons';
@@ -162,7 +162,7 @@ export function PeoplePane({ workspaceId, people, onPeople, onChanged, onAddPeop
                           }}
                         >
                           <span className={s.check}>{on && <CheckIcon size={15} strokeWidth={2.6} />}</span>
-                          <span className={s.menuDot} style={{ '--dot': r.colour } as CSSProperties} aria-hidden="true" />
+                          <span className={s.menuDot} style={{ '--dot': accessRoleColour(r.colour) } as CSSProperties} aria-hidden="true" />
                           {r.name}
                         </MenuItem>
                       );
@@ -236,7 +236,7 @@ export function PeoplePane({ workspaceId, people, onPeople, onChanged, onAddPeop
 export function RoleChip({ role }: { role: AccessRole }) {
   return (
     <span className={s.chip}>
-      <span className={s.dot} style={{ '--dot': role.colour } as CSSProperties} aria-hidden="true" />
+      <span className={s.dot} style={{ '--dot': accessRoleColour(role.colour) } as CSSProperties} aria-hidden="true" />
       {role.name}
     </span>
   );

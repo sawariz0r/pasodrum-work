@@ -19,7 +19,7 @@ import { byOrder, DEFAULT_COLUMNS, type Column, type DocsBoards, type DocsBoards
 import type { DocsBoardsContext } from './docsBoards';
 import type { PageCore } from './docsProvider';
 import { channelUsers, LEVEL, PAGES, powerLevels } from './levels';
-import { hydra, share } from './map';
+import { hexColour, hydra, share } from './map';
 import type { Person } from './types';
 
 /** Space state (key = page room id) and the page room's type. */
@@ -180,7 +180,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
       spaceId,
       name: str(contentOf(room.currentState.getStateEvents(EventType.RoomName, '')).name) ?? listed.get(room.roomId)?.name ?? '',
       key: str(meta.key) ?? '',
-      colour: str(meta.colour) ?? FALLBACK_COLOUR,
+      colour: hexColour(meta.colour) ?? FALLBACK_COLOUR,
       columns: columnsOf(room),
       issues: issuesOf(room),
       loading: !room.currentState.getStateEvents(EventType.RoomCreate, ''),
@@ -550,6 +550,7 @@ export function createDocsBoardsCore(ctx: DocsBoardsContext): DocsBoardsCore {
       await ready;
       const space = client.getRoom(spaceId);
       if (!joined(space) || !space.currentState.maySendStateEvent(EventType.SpaceChild, userId)) throw new Error('not-allowed');
+      if (!hexColour(colour)) throw new Error('other');
       const wanted = name.trim();
       const taken = new Set((snapshot.projects[spaceId] ?? []).map((p) => p.key));
       const base = wanted.normalize('NFKD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 3) || 'PRJ';

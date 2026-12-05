@@ -5,6 +5,7 @@ export { useDocsBoards } from './docsBoardsReact';
 export { WorkspaceProvider, useStore, useWorkspace } from './react';
 export { resolveServer, signIn, loadSession } from './session';
 export { createWorkspaceStore } from './store';
+export { ACCESS_ROLE_COLOURS, accessRoleColour } from './map';
 export { previewInvite, claimInvite } from './invites';
 export { previewConfirm, confirmDevice, askForHelpByLink, type ConfirmLink } from './confirm';
 export { fold } from './search';
