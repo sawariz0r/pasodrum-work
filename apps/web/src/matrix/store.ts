@@ -38,7 +38,7 @@ import { translateSegments } from './translate';
 import { createInvite, InviteError, listInvites, normalizeEmail, removePersonFor, resendInvite, revokeInvitesFor, revokeInvitesForSpace, revokeInvite, type NewInvite } from './invites';
 import {
   arriving as firstRunArriving, connectionOf, emailFromId, FIRST_RUN_HOLD_MS, hydra, looksExternal, mayChangeRole, mediaOf, membershipSummary, powerLevel, reactionsOf, replyFallback, roleOf, sameMembers, share,
-  accessRoleOf, externalRecordOf, knownSpacesOf, linkPreviewOf, linksOf, pinnedIdsOf, stripReplyFallback, threadStats, workspaceOf,
+  accessRoleColour, accessRoleOf, externalRecordOf, hexColour, knownSpacesOf, linkPreviewOf, linksOf, pinnedIdsOf, stripReplyFallback, threadStats, workspaceOf,
   type ExternalRecord, type PowerFacts, type RoomFacts, type ThreadReply,
 } from './map';
 import { ACCESS_ROLE, archivedLevels, channelUsers, dmLevels, EXTERNAL, externalKey, LEVEL, PINS, powerLevels, withLevel } from './levels';
@@ -192,7 +192,7 @@ function factsOf(room: Room): RoomFacts {
     isSpace: room.isSpaceRoom(),
     otherType: !!room.getType() && !room.isSpaceRoom(),
     clientSpace: space.kind === 'client',
-    ...(typeof space.colour === 'string' && space.colour ? { colour: space.colour } : {}),
+    ...(hexColour(space.colour) ? { colour: hexColour(space.colour) } : {}),
     ...(space.archived === true ? { archived: true } : {}),
     ...(Array.isArray(space.contacts) ? { contacts: space.contacts.filter((id): id is string => typeof id === 'string') } : {}),
     joinRule: room.getJoinRule(),
@@ -2773,7 +2773,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       if (!workspaceRoom || levelIn(workspaceRoom, me.id) < LEVEL.admin) throw new Error('not-allowed');
       const wanted = name.trim();
       const names = channelNames.map((n) => n.trim()).filter((n, i, all) => n && all.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
-      if (!wanted || !names.length) throw new Error('other');
+      if (!wanted || !names.length || !hexColour(colour)) throw new Error('other');
       const emails = [...new Set(clientEmails.map((e) => e.trim()).filter(Boolean))];
       if (emails.some((e) => !normalizeEmail(e))) throw new Error('invalid-email');
       if (nameTaken(wanted)) throw new Error('name-taken');
@@ -2874,6 +2874,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       if (!space || !joined(space)) throw new Error('not-allowed');
       const name = patch.name?.trim();
       if (name && isClientSpace(space) && nameTaken(name, spaceId)) throw new Error('name-taken');
+      if (patch.colour && !hexColour(patch.colour)) throw new Error('other');
       try {
         if (name && name !== space.name) await client.setRoomName(spaceId, name);
         if (patch.colour !== undefined) {
@@ -3198,7 +3199,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       await ready;
       if (!workspaceRoom || !mayState(workspaceRoom, me.id, ACCESS_ROLE)) throw new Error('not-allowed');
       const id = role.id ?? crypto.randomUUID();
-      const saved: AccessRole = { id, name: role.name.trim(), colour: role.colour, channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
+      const saved: AccessRole = { id, name: role.name.trim(), colour: accessRoleColour(role.colour), channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
       if (!saved.name) throw new Error('other');
       await writeState(workspaceRoom.roomId, ACCESS_ROLE, () => ({ name: saved.name, colour: saved.colour, channels: saved.channels, spaces: saved.spaces }), id).catch((e: unknown) =>
         Promise.reject(forbidden(e)),

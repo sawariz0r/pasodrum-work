@@ -329,11 +329,29 @@ export function mayChangeRole(mine: number, theirs: number, role: 'owner' | 'adm
 
 const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.startsWith('!')))] : []);
 
+/** A colour from room state, used in CSS only when it is a plain `#rrggbb`: anything else (a `url()`, say) is a request. */
+export const hexColour = (v: unknown): string | undefined => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined);
+
+/** Access role colours, in swatch order (PeopleAccess). A stored colour is one of these or reads as slate. */
+export const ACCESS_ROLE_COLOURS = [
+  ['teal', '#0F766E'],
+  ['amber', '#B45309'],
+  ['blue', '#1D4ED8'],
+  ['purple', '#7E22CE'],
+  ['pink', '#BE185D'],
+  ['slate', '#475569'],
+] as const;
+
+export function accessRoleColour(v: unknown): string {
+  const hex = typeof v === 'string' ? v.toLowerCase() : '';
+  return (ACCESS_ROLE_COLOURS.find(([, swatch]) => swatch.toLowerCase() === hex) ?? ACCESS_ROLE_COLOURS[5])[1];
+}
+
 /** D-36. `work.pasodrum.access_role` content; empty content (a deleted role) or no name = absent. */
 export function accessRoleOf(id: string, content: unknown): AccessRole | null {
   const c = (content && typeof content === 'object' ? content : {}) as Record<string, unknown>;
   if (typeof c.name !== 'string' || !c.name.trim()) return null;
-  return { id, name: c.name, colour: typeof c.colour === 'string' ? c.colour : '', channels: ids(c.channels), spaces: ids(c.spaces) };
+  return { id, name: c.name, colour: accessRoleColour(c.colour), channels: ids(c.channels), spaces: ids(c.spaces) };
 }
 
 export type ExternalRecord = { roles: string[]; channels: string[] };
