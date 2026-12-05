@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { useWorkspace, type Channel, type Member, type PendingInvite, type Role, type Space, type WorkspaceSnapshot } from '../../matrix';
+import { SPACE_COLOURS, spaceColourOf, useWorkspace, type Channel, type Member, type PendingInvite, type Role, type Space, type WorkspaceSnapshot } from '../../matrix';
 import { avatarColor } from '../../ui';
 import { LogoMark } from '../icons';
 import { channelPath } from '../places';
@@ -59,18 +59,18 @@ export function useCopy(): [boolean, (text: string) => void] {
   return [copied, copy];
 }
 
-/** A client space's tile colour (D-28): its chosen colour, else one derived from its id. */
+/** A client space's tile colour (D-28): its chosen swatch, else one derived from its id. */
 export function spaceColour(space: Space): string {
-  return space.kind === 'workspace' ? '#0E7C66' : (space.colour ?? avatarColor(space.id));
+  return space.kind === 'workspace' ? '#0E7C66' : (spaceColourOf(space.colour) ?? avatarColor(space.id));
 }
 
 /** Client space colours (CreateClientSpace, SpaceSettings), in swatch order. */
 export const swatches = [
-  ['slate', '#2F4A6D'],
-  ['walnut', '#7A4B2A'],
-  ['plum', '#5B3E8C'],
-  ['pine', '#1F6F5C'],
-  ['brick', '#9A3B3B'],
+  ['slate', SPACE_COLOURS[0]],
+  ['walnut', SPACE_COLOURS[1]],
+  ['plum', SPACE_COLOURS[2]],
+  ['pine', SPACE_COLOURS[3]],
+  ['brick', SPACE_COLOURS[4]],
 ] as const;
 
 /**

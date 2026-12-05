@@ -1,3 +1,4 @@
+import { hexColourOf } from './colours';
 import { escapeHtml, pillUser, urlsIn } from './html';
 import type { AccessRole, Channel, ConnectionState, LinkPreview, Media, Person, Reaction, Role, Space } from './types';
 
@@ -333,7 +334,7 @@ const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is s
 export function accessRoleOf(id: string, content: unknown): AccessRole | null {
   const c = (content && typeof content === 'object' ? content : {}) as Record<string, unknown>;
   if (typeof c.name !== 'string' || !c.name.trim()) return null;
-  return { id, name: c.name, colour: typeof c.colour === 'string' ? c.colour : '', channels: ids(c.channels), spaces: ids(c.spaces) };
+  return { id, name: c.name, colour: hexColourOf(c.colour) ?? '', channels: ids(c.channels), spaces: ids(c.spaces) };
 }
 
 export type ExternalRecord = { roles: string[]; channels: string[] };

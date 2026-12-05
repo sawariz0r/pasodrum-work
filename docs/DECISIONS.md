@@ -437,3 +437,6 @@ Format: **Date · short title** → what was discovered, why it matters, what ch
 - Lazy code is preloaded when the app is idle after start (`preloadAll()`), so Docs and Boards open without a chunk wait. A preload that fails is forgotten so a later click retries.
 - A dialog that checks a name against the live list must stop checking once its own create is in flight (the new space lands in the list before the create call returns).
 - The local stack fills up with spaces from integration runs; with many leftovers the seeded accounts lose the "+" tile and name-based tests fail. `pnpm dev:server:reset` then `pnpm dev:seed` before a full `test:invite` / `test:matrix` run. `dev/.env` needs `SYSTEM_PASSWORD` (see `dev/.env.example`).
+
+**2026-12-05 · Stored colours**
+- A colour read from room state lands in a CSS background, where `url(...)`, `image-set(...)` or an escaped `\75 rl(` makes every viewer's browser fetch an address. Client space colours count only when they are one of the five swatches (`matrix/colours.ts`), when written and when read, and `spaceColour()` checks again; anything else falls back to the colour derived from the id. Board project and access role colours count only as `#RRGGBB`.

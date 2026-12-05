@@ -33,6 +33,7 @@ import { CryptoEvent, DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api
 import { decryptAttachment, encryptAttachment, sealedFileOf, type SealedFile } from './attachments';
 import { createEmailConfirm } from './confirm';
 import { CRYPTO_DB, createSecurity, cryptoCallbacks, withTimeout, type KeyHolder } from './crypto';
+import { hexColourOf, spaceColourOf } from './colours';
 import { sanitizeHtml, type SanitizedHtml } from './html';
 import { translateSegments } from './translate';
 import { createInvite, InviteError, listInvites, normalizeEmail, removePersonFor, resendInvite, revokeInvitesFor, revokeInvitesForSpace, revokeInvite, type NewInvite } from './invites';
@@ -185,6 +186,7 @@ function factsOf(room: Room): RoomFacts {
   const state = room.currentState;
   const topic: unknown = state.getStateEvents(EventType.RoomTopic, '')?.getContent().topic;
   const space = spaceStateOf(room);
+  const colour = spaceColourOf(space.colour);
   return {
     id: room.roomId,
     name: room.name,
@@ -192,7 +194,7 @@ function factsOf(room: Room): RoomFacts {
     isSpace: room.isSpaceRoom(),
     otherType: !!room.getType() && !room.isSpaceRoom(),
     clientSpace: space.kind === 'client',
-    ...(typeof space.colour === 'string' && space.colour ? { colour: space.colour } : {}),
+    ...(colour ? { colour } : {}),
     ...(space.archived === true ? { archived: true } : {}),
     ...(Array.isArray(space.contacts) ? { contacts: space.contacts.filter((id): id is string => typeof id === 'string') } : {}),
     joinRule: room.getJoinRule(),
@@ -2777,6 +2779,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       const emails = [...new Set(clientEmails.map((e) => e.trim()).filter(Boolean))];
       if (emails.some((e) => !normalizeEmail(e))) throw new Error('invalid-email');
       if (nameTaken(wanted)) throw new Error('name-taken');
+      const tile = spaceColourOf(colour);
       await workspaceRoom.loadMembersIfNeeded().catch(noop);
       const teamIds = [...new Set(team)].filter((id) => id !== me.id && inWorkspace(id));
       const users = Object.fromEntries(teamIds.map((id) => [id, teamLevel(id)]));
@@ -2791,7 +2794,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
           visibility: Visibility.Private,
           creation_content: { type: RoomType.Space },
           power_level_content_override: powerLevels('client', 'space', users),
-          initial_state: [{ type: SPACE_STATE, state_key: '', content: { kind: 'client', colour } }],
+          initial_state: [{ type: SPACE_STATE, state_key: '', content: { kind: 'client', ...(tile ? { colour: tile } : {}) } }],
         });
         made.push(spaceId);
         const levels = powerLevels('client', 'channel', channelUsers(users, [], me.id));
@@ -2874,12 +2877,14 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       if (!space || !joined(space)) throw new Error('not-allowed');
       const name = patch.name?.trim();
       if (name && isClientSpace(space) && nameTaken(name, spaceId)) throw new Error('name-taken');
+      // Anything but a swatch or '' (back to the derived colour) is left unwritten.
+      const colour = patch.colour === '' ? '' : spaceColourOf(patch.colour);
       try {
         if (name && name !== space.name) await client.setRoomName(spaceId, name);
-        if (patch.colour !== undefined) {
+        if (colour !== undefined) {
           await writeState(spaceId, SPACE_STATE, (content) => {
             const next = { ...content };
-            if (patch.colour) next.colour = patch.colour;
+            if (colour) next.colour = colour;
             else delete next.colour;
             return next;
           });
@@ -2889,7 +2894,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       }
       await settle(() => {
         const s = snapshot.spaces.find((x) => x.id === spaceId);
-        return !!s && (!name || s.name === name) && (patch.colour === undefined || (s.colour ?? '') === patch.colour);
+        return !!s && (!name || s.name === name) && (colour === undefined || (s.colour ?? '') === colour);
       });
     },
     async setMainContact(spaceId, userId, on) {
@@ -3198,7 +3203,7 @@ export function createWorkspaceStore(session: Session): WorkspaceStore {
       await ready;
       if (!workspaceRoom || !mayState(workspaceRoom, me.id, ACCESS_ROLE)) throw new Error('not-allowed');
       const id = role.id ?? crypto.randomUUID();
-      const saved: AccessRole = { id, name: role.name.trim(), colour: role.colour, channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
+      const saved: AccessRole = { id, name: role.name.trim(), colour: hexColourOf(role.colour) ?? '', channels: [...new Set(role.channels)], spaces: [...new Set(role.spaces)] };
       if (!saved.name) throw new Error('other');
       await writeState(workspaceRoom.roomId, ACCESS_ROLE, () => ({ name: saved.name, colour: saved.colour, channels: saved.channels, spaces: saved.spaces }), id).catch((e: unknown) =>
         Promise.reject(forbidden(e)),
