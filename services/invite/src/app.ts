@@ -128,6 +128,17 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     return true;
   }
 
+  /**
+   * Staff and client invites: `channelIds` become rooms the new account auto-joins and trusts (D-36), so each must be
+   * one `space` (the state the caller was authorized on) lists as a child, and one the caller is in.
+   */
+  async function mayList(token: string, userId: string, roomIds: string[], space: SpaceInfo) {
+    for (const id of roomIds) {
+      if (!space.children.has(id) || (await mx.membership(token, id, userId)) !== 'join') return false;
+    }
+    return true;
+  }
+
   function invite(code: string): Invite {
     const i = isCode(code) ? store.get(code) : undefined;
     if (!i) throw fail(404, 'not-found');
@@ -153,7 +164,10 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     const space = state && spaceInfo(state);
     if (!space || !canInvite(role, space, c.userId) || !(await genuine(c.token, spaceId, space))) throw fail(403, 'not-allowed');
     // genuine() above: an External's space is the workspace.
-    if (role === 'external' && !(await mayGrant(c.token, c.userId, channelIds as string[], spaceId, space))) throw fail(403, 'not-allowed');
+    const granted = role === 'external'
+      ? await mayGrant(c.token, c.userId, channelIds as string[], spaceId, space)
+      : await mayList(c.token, c.userId, channelIds as string[], space);
+    if (!granted) throw fail(403, 'not-allowed');
 
     const localpart = localpartFor(email, cfg.serverName);
     if (localpart === SYSTEM_LOCALPART) throw fail(400, 'invalid-email');
@@ -165,7 +179,9 @@ export function createApp({ cfg, store, mx, sendMail, key, confirmKey, systemPas
     const existing = async () => {
       const dormant = store.dormantForUser(userId);
       if (!dormant?.secret || !(await manages(dormant, c))) return null;
-      if (dormant.spaceId === spaceId && !dormant.revokedTs && stateOf(dormant, now()) === 'open') rooms = [...dormant.rooms, ...rooms];
+      // Only rooms this invite's own check would pass: an older code may hold rooms nobody checked.
+      const kept = (r: string) => space.children.has(r) || (role === 'external' && dormant.role === 'external');
+      if (dormant.spaceId === spaceId && !dormant.revokedTs && stateOf(dormant, now()) === 'open') rooms = [...dormant.rooms.filter(kept), ...rooms];
       return dormant.secret;
     };
     const availability = await mx.availability(localpart);
