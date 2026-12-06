@@ -31,6 +31,8 @@ type Located = Place & { state: State };
 const CALL_MS = 10_000;
 const MAX_KINDS = 100_000;
 const MAX_JOINED = 5_000;
+/** Client-space members can add page-tree state without limit; a room past this is not read at all. */
+const MAX_STATE = 8_192;
 const PAGE_LIMIT = 100;
 const ROOM_ID = /^![\x21-\x7e]{1,254}$/;
 const EVENT_ID = /^\$[\x21-\x7e]{1,254}$/;
@@ -62,7 +64,9 @@ function indexState(events: unknown[]): State {
   for (const e of events) {
     if (!isObj(e) || typeof e.type !== 'string' || typeof e.state_key !== 'string') continue;
     byKey.set(`${e.type}\u0000${e.state_key}`, e);
-    byType.set(e.type, [...(byType.get(e.type) ?? []), e]);
+    const list = byType.get(e.type);
+    if (list) list.push(e);
+    else byType.set(e.type, [e]);
   }
   return { one: (type, key = '') => byKey.get(`${type}\u0000${key}`), of: (type) => byType.get(type) ?? [] };
 }
@@ -156,7 +160,9 @@ export function openReader(deps: ReaderDeps, token: string) {
 
   const stateOf = (room: string) => once(`state:${room}`, async () => {
     const body = await read(v3(`/rooms/${enc(room)}/state`));
-    return Array.isArray(body) ? indexState(body) : null;
+    if (!Array.isArray(body)) return null;
+    if (body.length > MAX_STATE) throw new Unreadable();
+    return indexState(body);
   });
 
   /** The workspace is the room the configured alias points at, and its state as the caller sees it now. */
@@ -373,7 +379,10 @@ export function openReader(deps: ReaderDeps, token: string) {
         const edits = new Map<string, Ev[]>();
         for (const e of events) {
           const rel = relationOf(contentOf(e));
-          if (rel.rel_type === 'm.replace' && typeof rel.event_id === 'string') edits.set(rel.event_id, [...(edits.get(rel.event_id) ?? []), e]);
+          if (rel.rel_type !== 'm.replace' || typeof rel.event_id !== 'string') continue;
+          const list = edits.get(rel.event_id);
+          if (list) list.push(e);
+          else edits.set(rel.event_id, [e]);
         }
         for (const e of events) {
           const text = textOf(e);
