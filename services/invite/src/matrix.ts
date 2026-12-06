@@ -174,12 +174,26 @@ export function matrixClient(base: string) {
 
 export type Matrix = ReturnType<typeof matrixClient>;
 
+/** Above a full /messages page of maximum-size events; parsing a bigger body would hold the service's only thread. */
+const MAX_ASSISTANT_BYTES = 8 * 1024 * 1024;
+
 /** All the Assistant may do on the homeserver (spec §2.1): a GET under /_matrix/ with the token it is handed. */
 export function homeserverGet(base: string) {
   return async (token: string, path: string, signal: AbortSignal): Promise<{ status: number; body: unknown }> => {
     if (!path.startsWith('/_matrix/')) throw new Error('assistant path refused');
     const res = await fetch(base + path, { method: 'GET', headers: { Authorization: `Bearer ${token}` }, signal, redirect: 'error' });
-    const text = await res.text();
+    if (Number(res.headers.get('content-length')) > MAX_ASSISTANT_BYTES) {
+      await res.body?.cancel();
+      throw new Error('assistant read too large');
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of res.body ?? []) {
+      size += chunk.byteLength;
+      if (size > MAX_ASSISTANT_BYTES) throw new Error('assistant read too large');
+      chunks.push(chunk);
+    }
+    const text = Buffer.concat(chunks, size).toString('utf8');
     let body: unknown = null;
     try { body = JSON.parse(text); } catch { /* empty or not JSON */ }
     return { status: res.status, body };
