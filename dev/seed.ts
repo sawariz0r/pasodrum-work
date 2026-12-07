@@ -1,6 +1,6 @@
 // Seeds a fresh server with the workspace from the design canvas.
 // Local: pnpm dev:seed. Other server: MATRIX_BASE=https://… MATRIX_SERVER=… REGISTRATION_TOKEN=… BOOTSTRAP_TOKEN=… pnpm dev:seed
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { PASSWORD, SEED_FILE, SERVER, bootstrapToken, envToken, login, mx, ok, register, send, sleep, state, userId } from './lib.ts';
 import { EXTERNAL, LEVEL, channelUsers, externalKey, powerLevels, type SpaceKind } from '../apps/web/src/matrix/levels.ts';
 import { makeSystemAdmin } from './system-admin.ts';
@@ -18,6 +18,7 @@ const WORKSPACE_ALIAS = `#workspace:${SERVER}`;
 const aliasPath = `/_matrix/client/v3/directory/room/${encodeURIComponent(WORKSPACE_ALIAS)}`;
 
 if (existsSync(SEED_FILE)) {
+  chmodSync(SEED_FILE, 0o600);
   const seeded = JSON.parse(readFileSync(SEED_FILE, 'utf8')) as { rooms: { workspace: string } };
   const sofia = await login('sofia');
   if ((await mx(sofia, 'GET', aliasPath)).status === 404) {
@@ -128,7 +129,8 @@ await send(t.jonas, general, { msgtype: 'm.text', body: 'Nordlys review moved to
 await send(t.tanaka, general, { msgtype: 'm.text', body: 'これはテストです。木曜日のレビューに参加します。' });
 await send(t.ingrid, projectUpdates, { msgtype: 'm.text', body: 'Welcome to your project space, Henrik.' });
 
-mkdirSync(new URL('./data/', import.meta.url), { recursive: true });
-writeFileSync(SEED_FILE, JSON.stringify({ password: PASSWORD, tokens, rooms: { workspace, general, design, lead, nordlys, projectUpdates, questions } }, null, 2));
+// Password and live tokens: owner-only, and created here (wx) so the mode can't come from a file someone else made.
+mkdirSync(new URL('./data/', import.meta.url), { recursive: true, mode: 0o700 });
+writeFileSync(SEED_FILE, JSON.stringify({ password: PASSWORD, tokens, rooms: { workspace, general, design, lead, nordlys, projectUpdates, questions } }, null, 2), { mode: 0o600, flag: 'wx' });
 await systemAdmin(t.sofia);
 console.log(`Seeded ${SERVER}: ${Object.keys(people).join(', ')}. Password in ${SEED_FILE.pathname}`);
